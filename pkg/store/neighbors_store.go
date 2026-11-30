@@ -175,13 +175,13 @@ func (s *NeighborsStore) safeUpdateSource(ctx context.Context, id string) {
 		log.Println(
 			"[neighbors store] refreshing neighbors from", srcName, "failed:", err)
 		s.sources.RefreshError(id, err)
-	}
-
-	status, err := s.sources.GetStatus(id)
-	if err != nil {
-		log.Println(err)
 	} else {
-		log.Println("[neighbors store] refreshed neighbors from", srcName, "in", status.LastRefreshDuration)
+		status, err := s.sources.GetStatus(id)
+		if err != nil {
+			log.Println(err)
+		} else {
+			log.Println("[neighbors store] refreshed neighbors from", srcName, "in", status.LastRefreshDuration)
+		}
 	}
 }
 
