@@ -10,6 +10,7 @@ import (
 
 	api "github.com/alice-lg/alice-lg/pkg/api"
 	"github.com/alice-lg/alice-lg/pkg/caches"
+	"github.com/alice-lg/alice-lg/pkg/sources"
 
 	"context"
 	"io"
@@ -336,11 +337,14 @@ func (gobgp *GoBGP) AllRoutes(
 	if err != nil {
 		return nil, err
 	}
+	errs := []error{}
 	for _, peer := range peers {
 		err = gobgp.GetRoutes(ctx, peer, gobgpapi.TableType_ADJ_IN, &routes)
 		if err != nil {
 			log.Print(err)
+			errs = append(errs, fmt.Errorf(
+				"routes of peer %s: %w", peer.State.NeighborAddress, err))
 		}
 	}
-	return &routes, nil
+	return &routes, sources.IncompleteRoutes(errs)
 }
