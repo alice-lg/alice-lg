@@ -65,6 +65,9 @@ func (gobgp *GoBGP) GetNeighbors(
 		if err == io.EOF {
 			break
 		}
+		if err != nil {
+			return nil, err
+		}
 		peers = append(peers, peer.Peer)
 	}
 	return peers, nil
