@@ -190,6 +190,13 @@ func (s *RoutesStore) updateSource(
 
 	rs := src.GetInstance()
 	res, err := rs.AllRoutes(ctx)
+	// An incomplete dump is still stored; its error stays on the status.
+	var incompleteErr error
+	if res != nil && errors.Is(err, sources.ErrRoutesIncomplete) {
+		incompleteErr, err = err, nil
+		log.Println(
+			"[routes store] routes dump from", src.Name, "is incomplete:", incompleteErr)
+	}
 	if err != nil {
 		return err
 	}
@@ -220,6 +227,9 @@ func (s *RoutesStore) updateSource(
 	}
 	log.Println("[routes store] successfully imported", len(lookupRoutes), "routes into store from", src.Name)
 
+	if incompleteErr != nil {
+		return s.sources.RefreshIncomplete(src.ID, incompleteErr)
+	}
 	return s.sources.RefreshSuccess(src.ID)
 }
 
@@ -257,6 +267,7 @@ func (s *RoutesStore) Status(ctx context.Context) *api.StoreStatus {
 			LastRefresh:     s.LastRefresh,
 			State:           s.State.String(),
 			Initialized:     s.Initialized,
+			Incomplete:      s.Incomplete,
 		}
 	}
 

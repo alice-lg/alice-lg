@@ -94,6 +94,10 @@ type SourceStatus struct {
 	LastRefresh     time.Time     `json:"last_refresh"`
 	State           string        `json:"state"`
 	Initialized     bool          `json:"initialized"`
+
+	// Set when the last refresh stored a routes dump
+	// that misses the routes of some neighbors.
+	Incomplete bool `json:"incomplete,omitempty"`
 }
 
 // StoreStatus is meta data for a store

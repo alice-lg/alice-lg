@@ -11,6 +11,7 @@ import (
 	"github.com/alice-lg/alice-lg/pkg/api"
 	"github.com/alice-lg/alice-lg/pkg/decoders"
 	"github.com/alice-lg/alice-lg/pkg/pools"
+	"github.com/alice-lg/alice-lg/pkg/sources"
 )
 
 // MultiTableBirdwatcher implements a birdwatcher with
@@ -804,9 +805,13 @@ func (src *MultiTableBirdwatcher) fetchAllRoutesFromPeerTable(
 	protocols := birdProtocols["protocols"].(map[string]any)
 	protocolsBGP := src.filterProtocolsBgp(birdProtocols)["protocols"].(map[string]any)
 
+	type fetchReceivedRes struct {
+		routes api.Routes
+		err    error
+	}
 	wg := &sync.WaitGroup{}
 	req := make(chan string, 1024)
-	res := make(chan api.Routes, 1024)
+	res := make(chan fetchReceivedRes, 1024)
 	routes := api.Routes{}
 
 	// Start workers
@@ -820,8 +825,9 @@ func (src *MultiTableBirdwatcher) fetchAllRoutesFromPeerTable(
 				_, routes, err := src.fetchReceivedRoutes(ctx, protocols, protoID, false)
 				if err != nil {
 					log.Println("error while fetching received routes:", err)
+					err = fmt.Errorf("received routes of %s: %w", protoID, err)
 				}
-				res <- routes
+				res <- fetchReceivedRes{routes: routes, err: err}
 			}
 		}()
 	}
@@ -841,8 +847,12 @@ func (src *MultiTableBirdwatcher) fetchAllRoutesFromPeerTable(
 	}()
 
 	// Collect results
+	errs := []error{}
 	for r := range res {
-		routes = append(routes, r...)
+		routes = append(routes, r.routes...)
+		if r.err != nil {
+			errs = append(errs, r.err)
+		}
 	}
 
 	response := &api.RoutesResponse{
@@ -852,7 +862,7 @@ func (src *MultiTableBirdwatcher) fetchAllRoutesFromPeerTable(
 		Imported: routes,
 	}
 
-	return response, nil
+	return response, sources.IncompleteRoutes(errs)
 }
 
 // AllRoutes retrieves a routes dump from the server
@@ -902,8 +912,12 @@ func (src *MultiTableBirdwatcher) AllRoutes(
 		peer       *string
 		learntFrom *string
 	}
+	type fetchFilteredRes struct {
+		routes api.Routes
+		err    error
+	}
 	reqQ := make(chan fetchFilteredReq, 1000)
-	resQ := make(chan api.Routes, 1000)
+	resQ := make(chan fetchFilteredRes, 1000)
 	wg := &sync.WaitGroup{}
 
 	// Start workers
@@ -917,12 +931,13 @@ func (src *MultiTableBirdwatcher) AllRoutes(
 				_, filtered, err := src.fetchFilteredRoutes(ctx, protocols, req.protocolID, false)
 				if err != nil {
 					log.Println("error while fetching filtered routes:", err)
+					err = fmt.Errorf("filtered routes of %s: %w", req.protocolID, err)
 				}
 				// Perform route deduplication
 				filtered = src.filterRoutesByPeerOrLearntFrom(
 					filtered, req.peer, req.learntFrom)
 
-				resQ <- filtered
+				resQ <- fetchFilteredRes{routes: filtered, err: err}
 			}
 		}()
 	}
@@ -953,9 +968,13 @@ func (src *MultiTableBirdwatcher) AllRoutes(
 	}()
 
 	// Collect results
+	errs := []error{}
 	for filtered := range resQ {
-		response.Filtered = append(response.Filtered, filtered...)
+		response.Filtered = append(response.Filtered, filtered.routes...)
+		if filtered.err != nil {
+			errs = append(errs, filtered.err)
+		}
 	}
 
-	return response, nil
+	return response, sources.IncompleteRoutes(errs)
 }
