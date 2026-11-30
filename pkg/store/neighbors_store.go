@@ -377,14 +377,14 @@ func (s *NeighborsStore) Status(ctx context.Context) *api.StoreStatus {
 }
 
 // SourceCachedAt returns the last time the store content
-// was refreshed.
+// was refreshed successfully.
 func (s *NeighborsStore) SourceCachedAt(sourceID string) time.Time {
 	status, err := s.sources.GetStatus(sourceID)
 	if err != nil {
 		log.Println("[neighbors store] error while getting source cached at:", err)
 		return time.Time{}
 	}
-	return status.LastRefresh
+	return status.LastSuccess
 }
 
 // SourceCacheTTL returns the next time when a refresh

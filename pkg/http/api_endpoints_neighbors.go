@@ -30,10 +30,6 @@ func (s *Server) apiNeighborsList(
 	// the number of filtered routes which might be lacking
 	// from the summary.
 	if s.neighborsStore.IsInitialized(rsID) {
-		status, err := s.neighborsStore.GetStatus(rsID)
-		if err != nil {
-			return nil, err
-		}
 		neighbors, err := s.neighborsStore.GetNeighborsAt(ctx, rsID)
 		if err != nil {
 			return nil, err
@@ -45,7 +41,7 @@ func (s *Server) apiNeighborsList(
 					Version: config.Version,
 					CacheStatus: api.CacheStatus{
 						OrigTTL:  0,
-						CachedAt: status.LastRefresh,
+						CachedAt: s.neighborsStore.SourceCachedAt(rsID),
 					},
 					ResultFromCache: true, // you bet!
 					TTL:             s.neighborsStore.SourceCacheTTL(ctx, rsID),
