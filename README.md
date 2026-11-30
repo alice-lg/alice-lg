@@ -134,6 +134,9 @@ name = rs1.example.com (IPv4)
 [source.rs1-example-v4.birdwatcher]
 api = http://rs1.example.com:29184/
 neighbors_refresh_timeout = 2
+# Optional seconds to wait for the response headers
+# Default: no limit (0)
+# response_timeout = 600
 # show_last_reboot = true
 # timezone = UTC
 # type = single_table / multi_table
@@ -179,6 +182,10 @@ api = http://rs23.example.net:29111/api
 # Optional response cache time in seconds
 # Default: disabled (0)
 cache_ttl = 100
+
+# Optional seconds to wait for the response headers
+# Default: no limit (0)
+# response_timeout = 600
 ```
 
 [OpenBGPD](https://www.openbgpd.org/) via `bgplgd`:
@@ -192,6 +199,10 @@ api = http://rs23.example.net/bgplgd
 # Optional response cache time in seconds
 # Default: disabled (0)
 cache_ttl = 100
+
+# Optional seconds to wait for the response headers
+# Default: no limit (0)
+# response_timeout = 600
 ```
 
 ## Running

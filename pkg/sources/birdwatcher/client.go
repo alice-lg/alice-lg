@@ -8,6 +8,9 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
+
+	"github.com/alice-lg/alice-lg/pkg/sources"
 )
 
 // ClientResponse is a json key value mapping
@@ -16,16 +19,19 @@ type ClientResponse map[string]any
 // A Client uses the http client to talk
 // to the birdwatcher API.
 type Client struct {
-	api string
+	api        string
+	httpClient *http.Client
 }
 
-// NewClient creates a new client instance
-func NewClient(api string) *Client {
+// NewClient creates a new client instance. A response timeout
+// above zero limits how long a request waits for the response headers.
+func NewClient(api string, responseTimeout time.Duration) *Client {
 	// Strip trailing slashes from api base
 	api = strings.TrimSuffix(api, "/")
 
 	client := &Client{
-		api: api,
+		api:        api,
+		httpClient: sources.NewHTTPClient(responseTimeout),
 	}
 	return client
 }
@@ -37,14 +43,13 @@ func (c *Client) GetEndpoint(
 	ctx context.Context,
 	endpoint string,
 ) (*http.Response, error) {
-	client := &http.Client{}
 	url := c.api + endpoint
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	return client.Do(req)
+	return c.httpClient.Do(req)
 }
 
 // GetJSON makes an API request.
