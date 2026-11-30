@@ -114,6 +114,9 @@ func (gobgp *GoBGP) NeighborsStatus(
 		if err == io.EOF {
 			break
 		}
+		if err != nil {
+			return nil, err
+		}
 
 		ns := api.NeighborStatus{}
 		ns.ID = PeerHash(_resp.Peer)
@@ -180,6 +183,9 @@ func (gobgp *GoBGP) Neighbors(
 		_resp, err := resp.Recv()
 		if err == io.EOF {
 			break
+		}
+		if err != nil {
+			return nil, err
 		}
 
 		neigh := api.Neighbor{}
