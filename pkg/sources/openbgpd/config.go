@@ -14,6 +14,7 @@ type Config struct {
 	Name string
 
 	CacheTTL        time.Duration
+	ResponseTimeout time.Duration
 	RoutesCacheSize int
 
 	API string `ini:"api"`

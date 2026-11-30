@@ -1,10 +1,16 @@
 package birdwatcher
 
+import "time"
+
 // Config contains all configuration attributes
 // for a birdwatcher based source.
 type Config struct {
 	ID   string
 	Name string
+
+	// How long a request waits for the response headers, read from
+	// response_timeout in seconds; zero leaves the wait unlimited.
+	ResponseTimeout time.Duration
 
 	API             string `ini:"api"`
 	Timezone        string `ini:"timezone"`

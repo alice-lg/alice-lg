@@ -8,6 +8,7 @@ import (
 	"github.com/alice-lg/alice-lg/pkg/api"
 	"github.com/alice-lg/alice-lg/pkg/caches"
 	"github.com/alice-lg/alice-lg/pkg/decoders"
+	"github.com/alice-lg/alice-lg/pkg/sources"
 )
 
 const (
@@ -25,6 +26,9 @@ type StateServerSource struct {
 	// cfg is the source configuration retrieved
 	// from the alice config file.
 	cfg *Config
+
+	// The HTTP client for all requests to the route server.
+	client *http.Client
 
 	// Store the neighbor responses from the server here
 	neighborsCache        *caches.NeighborsCache
@@ -51,6 +55,7 @@ func NewStateServerSource(cfg *Config) *StateServerSource {
 
 	return &StateServerSource{
 		cfg:                   cfg,
+		client:                sources.NewHTTPClient(cfg.ResponseTimeout),
 		neighborsCache:        nc,
 		neighborsSummaryCache: nsc,
 		routesCache:           rc,
@@ -131,7 +136,7 @@ func (src *StateServerSource) Status(
 	if err != nil {
 		return nil, err
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := src.client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +170,7 @@ func (src *StateServerSource) Neighbors(
 	if err != nil {
 		return nil, err
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := src.client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +223,7 @@ func (src *StateServerSource) NeighborsSummary(
 	if err != nil {
 		return nil, err
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := src.client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +261,7 @@ func (src *StateServerSource) NeighborsStatus(
 	if err != nil {
 		return nil, err
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := src.client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -298,7 +303,7 @@ func (src *StateServerSource) Routes(
 	if err != nil {
 		return nil, err
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := src.client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +353,7 @@ func (src *StateServerSource) RoutesReceived(
 	if err != nil {
 		return nil, err
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := src.client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -395,7 +400,7 @@ func (src *StateServerSource) RoutesFiltered(
 	if err != nil {
 		return nil, err
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := src.client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -452,7 +457,7 @@ func (src *StateServerSource) AllRoutes(
 	if err != nil {
 		return nil, err
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := src.client.Do(req)
 	if err != nil {
 		return nil, err
 	}

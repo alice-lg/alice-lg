@@ -33,6 +33,11 @@ var (
 	// postgres database URL is required, but missing.
 	ErrPostgresUnconfigured = errors.New(
 		"the selected postgres backend requires configuration")
+
+	// ErrInvalidResponseTimeout rejects a source response_timeout that
+	// is not a whole number of seconds, zero or more.
+	ErrInvalidResponseTimeout = errors.New(
+		"a source response_timeout must be a whole number of seconds, zero or more")
 )
 
 const (
@@ -700,6 +705,21 @@ func getUIConfig(config *ini.File) (UIConfig, error) {
 	return uiConfig, nil
 }
 
+// Reads the response timeout of a source backend section, given in
+// whole seconds. Zero, the default, leaves the wait for headers unlimited.
+func getResponseTimeout(section *ini.Section) (time.Duration, error) {
+	if !section.HasKey("response_timeout") {
+		return 0, nil
+	}
+	key := section.Key("response_timeout")
+	seconds, err := key.Int()
+	if err != nil || seconds < 0 {
+		return 0, fmt.Errorf("%w: %s has response_timeout = %q",
+			ErrInvalidResponseTimeout, section.Name(), key.String())
+	}
+	return time.Duration(seconds) * time.Second, nil
+}
+
 func getSources(config *ini.File) ([]*SourceConfig, error) {
 	sources := []*SourceConfig{}
 
@@ -791,6 +811,10 @@ func getSources(config *ini.File) ([]*SourceConfig, error) {
 			if err := backendConfig.MapTo(&c); err != nil {
 				return nil, err
 			}
+			c.ResponseTimeout, err = getResponseTimeout(backendConfig)
+			if err != nil {
+				return nil, err
+			}
 			srcCfg.Birdwatcher = c
 
 			log.Println("Adding birdwatcher source", c.Name, "of type", sourceType)
@@ -829,11 +853,16 @@ func getSources(config *ini.File) ([]*SourceConfig, error) {
 				return nil, err
 			}
 			rejectComms := rc.Reasons.Communities()
+			responseTimeout, err := getResponseTimeout(backendConfig)
+			if err != nil {
+				return nil, err
+			}
 
 			c := openbgpd.Config{
 				ID:                srcCfg.ID,
 				Name:              srcCfg.Name,
 				CacheTTL:          cacheTTL,
+				ResponseTimeout:   responseTimeout,
 				RoutesCacheSize:   routesCacheSize,
 				RejectCommunities: rejectComms,
 			}
@@ -851,11 +880,16 @@ func getSources(config *ini.File) ([]*SourceConfig, error) {
 				return nil, err
 			}
 			rejectComms := rc.Reasons.Communities()
+			responseTimeout, err := getResponseTimeout(backendConfig)
+			if err != nil {
+				return nil, err
+			}
 
 			c := openbgpd.Config{
 				ID:                srcCfg.ID,
 				Name:              srcCfg.Name,
 				CacheTTL:          cacheTTL,
+				ResponseTimeout:   responseTimeout,
 				RoutesCacheSize:   routesCacheSize,
 				RejectCommunities: rejectComms,
 			}
