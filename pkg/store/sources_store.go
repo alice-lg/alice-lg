@@ -54,6 +54,10 @@ type Status struct {
 	Initialized         bool          `json:"initialized"`
 	SourceID            string        `json:"source_id"`
 
+	// The end of the last refresh that stored data, which dates the
+	// data. Every attempt, failed or not, sets LastRefresh instead.
+	LastSuccess time.Time `json:"last_success"`
+
 	lastRefreshStart time.Time
 }
 
@@ -202,17 +206,21 @@ func (s *SourcesStore) ShouldRefresh(
 	return true // Go for it
 }
 
-// CachedAt retrieves the oldest refresh time
-// from all sources. All data is then guaranteed to be older
-// than the CachedAt date.
+// CachedAt retrieves the oldest successful refresh time
+// of the sources that hold data. All data is then guaranteed
+// to be no older than the CachedAt date. Until a source holds
+// data, it is the zero time.
 func (s *SourcesStore) CachedAt(ctx context.Context) time.Time {
 	s.Lock()
 	defer s.Unlock()
 
-	t := time.Now().UTC()
+	t := time.Time{}
 	for _, status := range s.status {
-		if status.LastRefresh.Before(t) {
-			t = status.LastRefresh
+		if status.LastSuccess.IsZero() {
+			continue // No data from this source yet
+		}
+		if t.IsZero() || status.LastSuccess.Before(t) {
+			t = status.LastSuccess
 		}
 	}
 	return t
@@ -311,6 +319,7 @@ func (s *SourcesStore) RefreshSuccess(sourceID string) error {
 	}
 	status.State = StateReady
 	status.LastRefresh = time.Now().UTC()
+	status.LastSuccess = status.LastRefresh
 	status.LastRefreshDuration = time.Since(status.lastRefreshStart)
 	status.LastError = nil
 	status.Initialized = true // We now have data

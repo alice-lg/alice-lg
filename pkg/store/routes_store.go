@@ -299,7 +299,7 @@ func (s *RoutesStore) Stats(ctx context.Context) *api.RoutesStoreStats {
 				Filtered: nFiltered,
 			},
 			State:     status.State.String(),
-			UpdatedAt: status.LastRefresh,
+			UpdatedAt: status.LastSuccess,
 		}
 		rsStats = append(rsStats, serverStats)
 	}
