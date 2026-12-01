@@ -300,6 +300,7 @@ func (src *MultiTableBirdwatcher) fetchNotExportedRoutes(
 	if err != nil {
 		log.Println("WARNING Could not retrieve routes not exported:", err)
 		log.Println("Is the 'routes_noexport' module active in birdwatcher?")
+		return nil, nil, err
 	}
 	defer res.Body.Close()
 
