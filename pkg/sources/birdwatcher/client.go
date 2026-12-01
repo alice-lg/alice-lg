@@ -6,9 +6,26 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math/rand/v2"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 )
+
+// Birdwatcher answers 429 Too Many Requests past its rate limit.
+// Such an answer is retried, at most retryAttemptsMax requests in
+// all. The wait before a retry starts at retryWaitFirst and doubles
+// each time, plus up to half of it as jitter, unless the answer
+// carries a Retry-After of whole seconds up to retryAfterMax.
+const (
+	retryAttemptsMax = 5
+	retryWaitFirst   = time.Second
+	retryAfterMax    = time.Minute
+)
+
+// retrySleep waits between attempts; tests replace it.
+var retrySleep = sleepContext
 
 // ClientResponse is a json key value mapping
 type ClientResponse map[string]any
@@ -32,7 +49,8 @@ func NewClient(api string) *Client {
 
 // GetEndpoint makes an API request and returns the
 // response. The response body will be parsed further
-// downstream.
+// downstream. An answer of 429 Too Many Requests is
+// retried while the context allows.
 func (c *Client) GetEndpoint(
 	ctx context.Context,
 	endpoint string,
@@ -44,7 +62,45 @@ func (c *Client) GetEndpoint(
 		return nil, err
 	}
 
-	return client.Do(req)
+	for attempt := 1; ; attempt++ {
+		res, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		if res.StatusCode != http.StatusTooManyRequests ||
+			attempt == retryAttemptsMax {
+			return res, nil
+		}
+		wait := retryWait(attempt, res.Header)
+		res.Body.Close()
+		if err := retrySleep(ctx, wait); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// retryWait is the wait after the given attempt was answered
+// with 429 Too Many Requests.
+func retryWait(attempt int, header http.Header) time.Duration {
+	seconds, err := strconv.Atoi(header.Get("Retry-After"))
+	if err == nil && seconds >= 0 &&
+		seconds <= int(retryAfterMax/time.Second) {
+		return time.Duration(seconds) * time.Second
+	}
+	backoff := retryWaitFirst << (attempt - 1)
+	return backoff + rand.N(backoff/2)
+}
+
+// sleepContext waits for d, or until ctx ends.
+func sleepContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // GetJSON makes an API request.
