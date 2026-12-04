@@ -340,7 +340,7 @@ func (s *NeighborsStore) Stats(
 			Name:      s.sources.GetName(sourceID),
 			State:     status.State.String(),
 			Neighbors: ncount,
-			UpdatedAt: s.SourceCachedAt(sourceID),
+			UpdatedAt: status.LastRefresh,
 		}
 		rsStats = append(rsStats, serverStats)
 	}
