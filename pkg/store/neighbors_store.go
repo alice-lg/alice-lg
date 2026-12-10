@@ -3,10 +3,11 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
-	"math/rand"
 	"regexp"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/alice-lg/alice-lg/pkg/api"
@@ -48,6 +49,14 @@ type NeighborsStoreBackend interface {
 		ctx context.Context,
 		sourceID string,
 	) (int, error)
+
+	// RemoveSource purges all neighbors for a source.
+	// Called when a source disappears during a
+	// configuration reload.
+	RemoveSource(
+		ctx context.Context,
+		sourceID string,
+	) error
 }
 
 // NeighborsStore is queryable for neighbor information
@@ -56,6 +65,20 @@ type NeighborsStore struct {
 	sources *SourcesStore
 
 	forceNeighborRefresh bool
+
+	// reconcileMu serializes a reload's reconcile against an
+	// in-flight refresh writing back to the backend, so a
+	// result cannot be written for a source the reload just
+	// purged.
+	reconcileMu sync.RWMutex
+
+	// purgeRetry holds removed sources whose purge failed, retried
+	// on the next reconcile; guarded by reconcileMu.
+	purgeRetry map[string]struct{}
+
+	// refreshJitter waits before each refresh; a func so tests
+	// can hold a refresh in the wait or skip it.
+	refreshJitter func()
 }
 
 // NewNeighborsStore creates a new store for neighbors
@@ -92,8 +115,44 @@ func NewNeighborsStore(
 		backend:              backend,
 		sources:              sources,
 		forceNeighborRefresh: forceNeighborRefresh,
+		refreshJitter:        sleepRefreshJitter,
+		purgeRetry:           map[string]struct{}{},
 	}
 	return store
+}
+
+// Reconcile aligns the store's sources with the provided
+// configuration. Removed and edited sources are purged from the
+// backend, so an edited source is re-fetched, and new sources
+// are picked up by the refresh loop on its next iteration.
+// Server level settings are not applied on reload. The reconcile
+// is held under the write lock so an in-flight refresh cannot
+// write back a source it purges.
+func (s *NeighborsStore) Reconcile(ctx context.Context, cfg *config.Config) error {
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
+
+	added, changed, removed := s.sources.reconcile(cfg)
+	errs := s.retryPurges(ctx)
+	for _, id := range removed {
+		if err := s.backend.RemoveSource(ctx, id); err != nil {
+			log.Println("[neighbors store] error purging source", id, ":", err)
+			s.purgeRetry[id] = struct{}{}
+			errs = append(errs, fmt.Errorf("purging neighbors of %s: %w", id, err))
+		}
+	}
+	for _, id := range changed {
+		if err := s.backend.RemoveSource(ctx, id); err != nil {
+			log.Println("[neighbors store] error purging source", id, ":", err)
+			errs = append(errs, fmt.Errorf("purging neighbors of %s: %w", id, err))
+		}
+	}
+	if len(added) > 0 || len(changed) > 0 || len(removed) > 0 {
+		log.Println(
+			"[neighbors store] reconciled sources: added", added,
+			"changed", changed, "removed", removed)
+	}
+	return errors.Join(errs...)
 }
 
 // Start the store's housekeeping.
@@ -112,6 +171,13 @@ func (s *NeighborsStore) Start(ctx context.Context) {
 // identified by sourceID.
 func (s *NeighborsStore) GetStatus(sourceID string) (*Status, error) {
 	return s.sources.GetStatus(sourceID)
+}
+
+// unchangedSince tells whether a source still has the definition src
+// and is initialized, so neighbors read since then are its own: a
+// reload during the read can edit it and fail to purge its old data.
+func (s *NeighborsStore) unchangedSince(sourceID string, src *config.SourceConfig) bool {
+	return s.sources.Get(sourceID) == src && s.IsInitialized(sourceID)
 }
 
 // IsInitialized retrieves the status for a route server
@@ -134,11 +200,69 @@ func (s *NeighborsStore) updateSource(
 		return err
 	}
 
-	if err = s.backend.SetNeighbors(ctx, srcID, res.Neighbors); err != nil {
+	if err = s.setNeighbors(ctx, src, srcID, res.Neighbors); err != nil {
+		if errors.Is(err, ErrSourceRemoved) {
+			return nil // source removed during refresh; drop result
+		}
 		return err
 	}
 
+	return s.refreshSuccess(src, srcID)
+}
+
+// lockSource marks a source busy and returns its instance,
+// atomically with a reload, so the source refreshed is the one locked.
+func (s *NeighborsStore) lockSource(id string) (sources.Source, error) {
+	s.reconcileMu.RLock()
+	defer s.reconcileMu.RUnlock()
+
+	if err := s.sources.LockSource(id); err != nil {
+		return nil, err
+	}
+	return s.sources.GetInstance(id), nil
+}
+
+// refreshSuccess marks the refresh done unless a reload replaced
+// or removed the source after its neighbors were written.
+func (s *NeighborsStore) refreshSuccess(src sources.Source, srcID string) error {
+	s.reconcileMu.RLock()
+	defer s.reconcileMu.RUnlock()
+
+	if s.sources.GetInstance(srcID) != src {
+		return nil
+	}
 	return s.sources.RefreshSuccess(srcID)
+}
+
+// refreshError records a failed refresh unless a reload replaced
+// or removed the source meanwhile.
+func (s *NeighborsStore) refreshError(src sources.Source, srcID string, err any) {
+	s.reconcileMu.RLock()
+	defer s.reconcileMu.RUnlock()
+
+	if src == nil || s.sources.GetInstance(srcID) != src {
+		return
+	}
+	s.sources.RefreshError(srcID, err)
+}
+
+// setNeighbors writes a refresh result to the backend unless
+// the source was removed or edited in the meantime. An edited
+// source is given a new instance, so comparing the instance
+// rejects a result fetched from the previous one.
+func (s *NeighborsStore) setNeighbors(
+	ctx context.Context,
+	src sources.Source,
+	srcID string,
+	neighbors api.Neighbors,
+) error {
+	s.reconcileMu.RLock()
+	defer s.reconcileMu.RUnlock()
+
+	if s.sources.GetInstance(srcID) != src {
+		return ErrSourceRemoved
+	}
+	return s.backend.SetNeighbors(ctx, srcID, neighbors)
 }
 
 // safeUpdateSource will try to update a source but
@@ -149,32 +273,36 @@ func (s *NeighborsStore) safeUpdateSource(ctx context.Context, id string) {
 		return // Nothing to do here
 	}
 
-	if err := s.sources.LockSource(id); err != nil {
+	// The source as locked; a reload that replaces it gets its own refresh.
+	src, err := s.lockSource(id)
+	if err != nil {
 		log.Println("[neighbors store] could not start neighbor refresh:", err)
 		return
 	}
 
-	// Apply jitter so, we do not hit everything at once.
-	// TODO: Make configurable
-	time.Sleep(time.Duration(rand.Intn(30)) * time.Second)
-
-	src := s.sources.GetInstance(id)
-	srcName := s.sources.GetName(id)
-
-	// Prepare for impact.
+	// Prepare for impact. Installed before the jitter sleep, so a
+	// source removed during the sleep cannot take down the process.
 	defer func() {
 		if err := recover(); err != nil {
 			log.Println(
 				"[neighbors store] recovering after failed neighbors refresh from",
-				srcName, "with error:", err)
-			s.sources.RefreshError(id, err)
+				id, "with error:", err)
+			s.refreshError(src, id, err)
 		}
 	}()
+
+	// Apply jitter so, we do not hit everything at once.
+	s.refreshJitter()
+
+	if src == nil || s.sources.GetInstance(id) != src {
+		return // removed or replaced by a reload during the jitter sleep
+	}
+	srcName := s.sources.GetName(id)
 
 	if err := s.updateSource(ctx, src, id); err != nil {
 		log.Println(
 			"[neighbors store] refreshing neighbors from", srcName, "failed:", err)
-		s.sources.RefreshError(id, err)
+		s.refreshError(src, id, err)
 	}
 
 	status, err := s.sources.GetStatus(id)
@@ -283,11 +411,20 @@ func (s *NeighborsStore) LookupNeighbors(
 	// Create empty result set
 	results := make(api.NeighborsLookupResults)
 	for _, sourceID := range s.sources.GetSourceIDs() {
+		// A source added or edited by a reload has no data of its own
+		// until its first refresh, which also replaces any it left.
+		src := s.sources.Get(sourceID)
+		if !s.IsInitialized(sourceID) {
+			continue
+		}
 		neighbors, err := s.lookupNeighborsAt(ctx, sourceID, query)
 		if errors.Is(err, sources.ErrSourceNotFound) {
 			continue // Skip neighbors from this source for now
 		} else if err != nil {
 			return nil, err
+		}
+		if !s.unchangedSince(sourceID, src) {
+			continue
 		}
 		results[sourceID] = neighbors
 	}
@@ -303,11 +440,18 @@ func (s *NeighborsStore) FilterNeighbors(
 	results := []*api.Neighbor{}
 	// Get neighbors from all routeservers
 	for _, sourceID := range s.sources.GetSourceIDs() {
+		src := s.sources.Get(sourceID)
+		if !s.IsInitialized(sourceID) {
+			continue
+		}
 		neighbors, err := s.backend.GetNeighborsAt(ctx, sourceID)
 		if errors.Is(err, sources.ErrSourceNotFound) {
 			continue // Skip neighbors from this source for now
 		} else if err != nil {
 			return nil, err
+		}
+		if !s.unchangedSince(sourceID, src) {
+			continue
 		}
 
 		// Apply filters
@@ -328,19 +472,28 @@ func (s *NeighborsStore) Stats(
 	rsStats := []api.RouteServerNeighborsStats{}
 
 	for _, sourceID := range s.sources.GetSourceIDs() {
-		status, _ := s.sources.GetStatus(sourceID)
+		src := s.sources.Get(sourceID)
+		status, err := s.sources.GetStatus(sourceID)
+		if src == nil || err != nil {
+			continue // removed by a reload after the snapshot
+		}
 		ncount, err := s.backend.CountNeighborsAt(ctx, sourceID)
 		if err != nil {
 			if !errors.Is(err, sources.ErrSourceNotFound) {
 				log.Println("[neighbors store] error during neighbor count:", err)
 			}
 		}
+		// A reload can replace the source during the count; its row
+		// would mix the old status with the new definition.
+		if s.sources.Get(sourceID) != src {
+			continue
+		}
 		totalNeighbors += ncount
 		serverStats := api.RouteServerNeighborsStats{
-			Name:      s.sources.GetName(sourceID),
+			Name:      src.Name,
 			State:     status.State.String(),
 			Neighbors: ncount,
-			UpdatedAt: s.SourceCachedAt(sourceID),
+			UpdatedAt: status.LastRefresh,
 		}
 		rsStats = append(rsStats, serverStats)
 	}
@@ -394,4 +547,25 @@ func (s *NeighborsStore) SourceCacheTTL(
 	sourceID string,
 ) time.Time {
 	return s.sources.NextRefresh(ctx)
+}
+
+// retryPurges purges again the removed sources whose purge failed,
+// and returns the purges that failed again. A source configured
+// again needs none: its first refresh replaces its data. The caller
+// holds reconcileMu.
+func (s *NeighborsStore) retryPurges(ctx context.Context) []error {
+	var errs []error
+	for id := range s.purgeRetry {
+		if s.sources.Exists(id) {
+			delete(s.purgeRetry, id)
+			continue
+		}
+		if err := s.backend.RemoveSource(ctx, id); err != nil {
+			log.Println("[neighbors store] error purging source", id, "again:", err)
+			errs = append(errs, fmt.Errorf("purging %s again: %w", id, err))
+			continue
+		}
+		delete(s.purgeRetry, id)
+	}
+	return errs
 }

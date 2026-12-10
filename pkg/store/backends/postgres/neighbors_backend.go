@@ -34,9 +34,7 @@ func (b *NeighborsBackend) SetNeighbors(
 ) error {
 	now := time.Now().UTC()
 
-	tx, err := b.pool.BeginTx(ctx, pgx.TxOptions{
-		IsoLevel: pgx.ReadCommitted,
-	})
+	tx, err := beginWrite(ctx, b.pool)
 	if err != nil {
 		return err
 	}
@@ -87,6 +85,22 @@ func (b *NeighborsBackend) clear(
 	return err
 }
 
+// RemoveSource purges all neighbors stored for a source.
+func (b *NeighborsBackend) RemoveSource(
+	ctx context.Context,
+	sourceID string,
+) error {
+	tx, err := beginWrite(ctx, b.pool)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err := b.clear(ctx, tx, sourceID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 // Private queryNeighborsAt selects all neighbors
 // for a given sourceID
 func (b *NeighborsBackend) queryNeighborsAt(
@@ -129,6 +143,9 @@ func (b *NeighborsBackend) GetNeighborsAt(
 		}
 		results = append(results, neighbor)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return results, nil
 }
 
@@ -156,6 +173,9 @@ func (b *NeighborsBackend) GetNeighborsMapAt(
 			return nil, err
 		}
 		results[neighbor.ID] = neighbor
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return results, nil
 }

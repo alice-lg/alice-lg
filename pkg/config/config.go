@@ -6,11 +6,15 @@ package config
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log"
 	"os"
+	"reflect"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-ini/ini"
@@ -200,8 +204,48 @@ type SourceConfig struct {
 	GoBGP       gobgp.Config
 	OpenBGPD    openbgpd.Config
 
-	// Source instance
-	instance sources.Source
+	// Source instance, shared by copies made with WithOrder
+	instance *sourceInstance
+}
+
+// sourceInstance holds the memoized client of a source, so copies
+// of its configuration share one client even before it exists.
+type sourceInstance struct {
+	source sources.Source
+}
+
+// instanceMu guards the memoized instance of every SourceConfig;
+// the other fields are not written after loading.
+var instanceMu sync.Mutex
+
+// Equal compares two source configurations, ignoring the memoized
+// instance, the position in the file (Order) and the values derived
+// from settings outside the source, so only an edited source differs.
+func (cfg *SourceConfig) Equal(other *SourceConfig) bool {
+	if cfg == nil || other == nil {
+		return cfg == other
+	}
+	instanceMu.Lock()
+	a, b := *cfg, *other
+	instanceMu.Unlock()
+	a.instance, b.instance = nil, nil
+	a.Order, b.Order = 0, 0
+	a.Birdwatcher.StreamParserThrottle, b.Birdwatcher.StreamParserThrottle = 0, 0
+	a.OpenBGPD.RejectCommunities, b.OpenBGPD.RejectCommunities = nil, nil
+	return reflect.DeepEqual(a, b)
+}
+
+// WithOrder returns a copy at a new position in the file that
+// shares the memoized instance.
+func (cfg *SourceConfig) WithOrder(order int) *SourceConfig {
+	instanceMu.Lock()
+	if cfg.instance == nil {
+		cfg.instance = &sourceInstance{}
+	}
+	moved := *cfg
+	instanceMu.Unlock()
+	moved.Order = order
+	return &moved
 }
 
 // Config is the application configuration
@@ -212,6 +256,9 @@ type Config struct {
 	UI           UIConfig
 	Sources      []*SourceConfig
 	File         string
+
+	// Hash is the sha256 of the file as it was read.
+	Hash [sha256.Size]byte
 }
 
 // SourceByID returns a source from the config by id
@@ -768,7 +815,9 @@ func getSources(config *ini.File) ([]*SourceConfig, error) {
 
 			if sourceType != "single_table" &&
 				sourceType != "multi_table" {
-				log.Fatal("Configuration error (birdwatcher source) unknown birdwatcher type:", sourceType)
+				return nil, fmt.Errorf(
+					"unknown birdwatcher type '%s' in source %s",
+					sourceType, srcCfg.ID)
 			}
 
 			c := birdwatcher.Config{
@@ -816,6 +865,12 @@ func getSources(config *ini.File) ([]*SourceConfig, error) {
 			//  - processing_timeout
 			if c.ProcessingTimeout == 0 {
 				c.ProcessingTimeout = 300
+			}
+			// Checked here, as building the client exits the
+			// process on a bad certificate or host.
+			if err := gobgp.Check(c); err != nil {
+				return nil, fmt.Errorf(
+					"gobgp source %s: %w", srcCfg.ID, err)
 			}
 
 			srcCfg.GoBGP = c
@@ -875,7 +930,7 @@ func getSources(config *ini.File) ([]*SourceConfig, error) {
 
 // preprocessConfig parses the variables in the config
 // and applies it to the rest of the config.
-func preprocessConfig(data []byte) []byte {
+func preprocessConfig(data []byte) ([]byte, error) {
 	lines := bytes.Split(data, []byte("\n"))
 	config := make([][]byte, 0, len(lines))
 
@@ -883,7 +938,10 @@ func preprocessConfig(data []byte) []byte {
 	for _, line := range lines {
 		l := strings.TrimSpace(string(line))
 		if strings.HasPrefix(l, "$") {
-			expMap.AddExpr(l[1:])
+			if err := expMap.AddExpr(l[1:]); err != nil {
+				return nil, fmt.Errorf(
+					"error expanding declaration in config: %s: %w", l, err)
+			}
 			continue
 		}
 		config = append(config, line)
@@ -895,11 +953,12 @@ func preprocessConfig(data []byte) []byte {
 		l := string(line)
 		exp, err := expMap.Expand(l)
 		if err != nil {
-			log.Fatal("Error expanding expression in config:", l, err)
+			return nil, fmt.Errorf(
+				"error expanding expression in config: %s: %w", l, err)
 		}
 		configLines = append(configLines, exp...)
 	}
-	return []byte(strings.Join(configLines, "\n"))
+	return []byte(strings.Join(configLines, "\n")), nil
 }
 
 // LoadConfig reads a configuration from a file.
@@ -909,13 +968,22 @@ func LoadConfig(file string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	return loadConfigFile(file)
+}
 
+// loadConfigFile loads the configuration from exactly the named
+// file, without the fallback filenames LoadConfig tries.
+func loadConfigFile(file string) (*Config, error) {
 	// Read the config file and preprocess it
 	configData, err := os.ReadFile(file)
 	if err != nil {
 		return nil, err
 	}
-	configData = preprocessConfig(configData)
+	hash := sha256.Sum256(configData)
+	configData, err = preprocessConfig(configData)
+	if err != nil {
+		return nil, err
+	}
 
 	// Load configuration, but handle bgp communities section
 	// with our own parser
@@ -969,6 +1037,11 @@ func LoadConfig(file string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	if server.StoreBackend == "postgres" {
+		if err := CheckRoutesTables(sources); err != nil {
+			return nil, err
+		}
+	}
 
 	// Get UI configurations
 	ui, err := getUIConfig(parsedConfig)
@@ -990,15 +1063,74 @@ func LoadConfig(file string) (*Config, error) {
 		UI:           ui,
 		Sources:      sources,
 		File:         file,
+		Hash:         hash,
 	}
 
 	return config, nil
 }
 
+// reNonTableChar matches the characters of a source ID that a
+// Postgres routes table name replaces with an underscore.
+var reNonTableChar = regexp.MustCompile(`[^a-zA-Z0-9]`)
+
+// maxIdentifierBytes is the length PostgreSQL cuts an identifier to.
+const maxIdentifierBytes = 63
+
+// RoutesTableName returns the name of the Postgres routes table
+// that holds the routes of a source, as PostgreSQL stores it: an
+// unquoted name is folded to lower case and cut to 63 bytes.
+func RoutesTableName(sourceID string) string {
+	name := strings.ToLower(
+		"routes_" + reNonTableChar.ReplaceAllString(sourceID, "_"))
+	if len(name) > maxIdentifierBytes {
+		name = name[:maxIdentifierBytes]
+	}
+	return name
+}
+
+// CheckRoutesTables refuses sources whose IDs map to the same
+// Postgres routes table, as they would overwrite each other.
+func CheckRoutesTables(sources []*SourceConfig) error {
+	seen := make(map[string]string, len(sources))
+	for _, src := range sources {
+		tbl := RoutesTableName(src.ID)
+		if other, ok := seen[tbl]; ok {
+			return fmt.Errorf(
+				"sources %s and %s share the postgres routes table %s",
+				other, src.ID, tbl)
+		}
+		seen[tbl] = src.ID
+	}
+	return nil
+}
+
+// ErrNoSources is returned for a configuration that
+// defines no sources.
+var ErrNoSources = errors.New("configuration defines no sources")
+
+// Check loads the configuration from exactly the named file,
+// without the fallback filenames LoadConfig tries, and refuses
+// a configuration that defines no sources.
+func Check(file string) (*Config, error) {
+	cfg, err := loadConfigFile(file)
+	if err != nil {
+		return nil, err
+	}
+	if len(cfg.Sources) == 0 {
+		return nil, ErrNoSources
+	}
+	return cfg, nil
+}
+
 // GetInstance gets a source instance from config
 func (cfg *SourceConfig) GetInstance() sources.Source {
-	if cfg.instance != nil {
-		return cfg.instance
+	instanceMu.Lock()
+	defer instanceMu.Unlock()
+	if cfg.instance == nil {
+		cfg.instance = &sourceInstance{}
+	}
+	if cfg.instance.source != nil {
+		return cfg.instance.source
 	}
 
 	var instance sources.Source
@@ -1013,7 +1145,7 @@ func (cfg *SourceConfig) GetInstance() sources.Source {
 		instance = openbgpd.NewBgplgdSource(&cfg.OpenBGPD)
 	}
 
-	cfg.instance = instance
+	cfg.instance.source = instance
 	return instance
 }
 

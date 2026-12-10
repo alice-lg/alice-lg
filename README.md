@@ -160,13 +160,15 @@ host = rs2.example.com:50051
 # ProcessingTimeout is a timeout in seconds configured per gRPC call to a given GoBGP daemon
 processing_timeout = 300
 ```
-Configure TLS with:
+TLS is on by default. Point it at the PEM certificate that
+verifies the GoBGP daemon with:
 ```ini
 tls_crt = /path/to/cert
 tls_common_name = "common name"
 ```
 
-You can disable TLS with `insecure = true`.
+or disable it with `insecure = true`. A source with neither, or
+with a `tls_crt` that cannot be read, fails the configuration load.
 
 [OpenBGPD](https://www.openbgpd.org/) via `openbgpd-state-server`:
 ```ini
@@ -200,6 +202,32 @@ Launch the server by running
 
     ./bin/alice-lg-linux-amd64
 
+To check a configuration file without starting the server, run
+
+    ./bin/alice-lg-linux-amd64 -check -config /etc/alice-lg/alice.conf
+
+It loads exactly the named file, prints its source count and exits.
+The exit status is non-zero when the file is missing, fails to load
+or defines no sources.
+
+Sending `SIGHUP` reloads the sources from the configuration file
+without a restart. Sources that remain keep their warmed data, new
+sources are fetched, edited ones are fetched again and removed ones
+are purged. A file that `-check` would refuse is refused, and the
+running sources stay. Settings outside the sources, such as the
+listen address or the store backend, are read at startup only and
+need a restart. A removed or edited GoBGP source keeps its
+connection open until the process exits.
+
+To reload without a signal, start with `-watch-config` and an
+interval, for example `-watch-config 1m`. The file is then read at
+that interval, and the sources are reloaded once two reads in a
+row return the same contents that differ from the file they came
+from. A file caught in the middle of a write is therefore not
+applied unless the write takes longer than the interval; writing
+to a temporary file and renaming it into place avoids that case.
+A file that is refused is tried again at every interval until it
+is fixed.
 
 ## Customization
 

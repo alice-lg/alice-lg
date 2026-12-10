@@ -1,12 +1,17 @@
 package gobgp
 
 import (
+	"errors"
 	"fmt"
+	"net"
+	"net/url"
+	"strings"
 
 	gobgpapi "github.com/osrg/gobgp/v3/api"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/resolver"
 
 	api "github.com/alice-lg/alice-lg/pkg/api"
 	"github.com/alice-lg/alice-lg/pkg/caches"
@@ -32,9 +37,18 @@ type GoBGP struct {
 	routesNotExportedCache *caches.RoutesCache
 }
 
-// NewGoBGP creates a new GoBGP source instance
-func NewGoBGP(config Config) *GoBGP {
-	dialOpts := make([]grpc.DialOption, 0)
+var (
+	// errCheckOnly stops the connection that Check builds.
+	errCheckOnly = errors.New("configuration check, not connecting")
+
+	// errNoHost is returned by Check for a config without a host.
+	errNoHost = errors.New("no host")
+)
+
+// dial creates the client connection to the configured GoBGP
+// daemon; extra options go after the ones from the config.
+func dial(config Config, extra ...grpc.DialOption) (*grpc.ClientConn, error) {
+	dialOpts := make([]grpc.DialOption, 0, 1+len(extra))
 	if config.Insecure {
 		// dialOpts = append(dialOpts, grpc.WithInsecure())
 		dialOpts = append(dialOpts, grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -43,14 +57,57 @@ func NewGoBGP(config Config) *GoBGP {
 			config.TLSCert,
 			config.TLSCommonName)
 		if err != nil {
-			log.Fatalf("could not load tls cert: %s", err)
+			return nil, fmt.Errorf("could not load tls cert: %w", err)
 		}
 		dialOpts = append(dialOpts, grpc.WithTransportCredentials(creds))
 	}
+	dialOpts = append(dialOpts, extra...)
 
 	conn, err := grpc.Dial(config.Host, dialOpts...)
 	if err != nil {
-		log.Fatalf("did not connect: %v", err)
+		return nil, fmt.Errorf("could not create client: %w", err)
+	}
+	return conn, nil
+}
+
+// Check builds the client connection NewGoBGP would build, with
+// a dialer that never connects, so a configuration NewGoBGP
+// would exit on is found when it is loaded.
+func Check(config Config) error {
+	// The resolver accepts an empty endpoint once a dialer is set,
+	// while NewGoBGP exits on it.
+	if targetEndpoint(config.Host) == "" {
+		return errNoHost
+	}
+	conn, err := dial(config, grpc.WithContextDialer(
+		func(context.Context, string) (net.Conn, error) {
+			return nil, errCheckOnly
+		}))
+	if err != nil {
+		return err
+	}
+	return conn.Close()
+}
+
+// targetEndpoint returns the endpoint of a gRPC target as gRPC parses
+// it: the part after a registered resolver scheme, or the whole target.
+func targetEndpoint(target string) string {
+	u, err := url.Parse(target)
+	if err != nil || resolver.Get(u.Scheme) == nil {
+		return target
+	}
+	endpoint := u.Path
+	if endpoint == "" {
+		endpoint = u.Opaque
+	}
+	return strings.TrimPrefix(endpoint, "/")
+}
+
+// NewGoBGP creates a new GoBGP source instance
+func NewGoBGP(config Config) *GoBGP {
+	conn, err := dial(config)
+	if err != nil {
+		log.Fatal(err)
 	}
 
 	client := gobgpapi.NewGobgpApiClient(conn)
