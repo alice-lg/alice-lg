@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/signal"
 	"runtime"
 	"runtime/debug"
 	"runtime/pprof"
+	"syscall"
 	"time"
 
 	"github.com/alice-lg/alice-lg/pkg/config"
@@ -57,6 +59,24 @@ func startMemoryProfile(prefix string) {
 	}
 }
 
+// handleReloadSignals reloads the source configuration on every
+// signal until the context is done.
+func handleReloadSignals(
+	ctx context.Context,
+	signals <-chan os.Signal,
+	reloader *store.Reloader,
+) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-signals:
+			log.Println("[reload] received SIGHUP, reloading sources")
+			_ = reloader.Reload(ctx) // Reload logs the outcome
+		}
+	}
+}
+
 func main() {
 	ctx := context.Background()
 
@@ -86,6 +106,11 @@ func main() {
 		fmt.Printf("%s: ok, %d sources\n", cfg.File, len(cfg.Sources))
 		return
 	}
+
+	// Catch SIGHUP from here on, so one sent during startup is
+	// applied once the stores exist instead of ending the process.
+	reloadSignals := make(chan os.Signal, 1)
+	signal.Notify(reloadSignals, syscall.SIGHUP)
 
 	if *memprofile != "" {
 		go startMemoryProfile(*memprofile)
@@ -133,12 +158,17 @@ func main() {
 		}
 	}
 
+	sourcesRegistry := store.NewSourcesRegistry(cfg)
 	neighborsStore := store.NewNeighborsStore(cfg, neighborsBackend)
 	routesStore := store.NewRoutesStore(neighborsStore, cfg, routesBackend)
 
 	// Say hi
 	printBanner(cfg, neighborsStore, routesStore)
 	log.Println("Using configuration:", cfg.File)
+
+	// The registry and stores hold the live sources from here on.
+	// Drop the startup list, so a source a reload removes can be freed.
+	cfg.Sources = nil
 
 	// Start stores
 	if cfg.Server.EnablePrefixLookup {
@@ -152,10 +182,16 @@ func main() {
 	}
 
 	// Start the Housekeeping
-	go store.StartHousekeeping(ctx, cfg)
+	go store.StartHousekeeping(ctx, cfg, sourcesRegistry)
+
+	// Reload the source configuration in place on SIGHUP
+	reloader := store.NewReloader(
+		cfg, sourcesRegistry, routesStore, neighborsStore)
+	go handleReloadSignals(ctx, reloadSignals, reloader)
 
 	// Start HTTP API
-	server := http.NewServer(cfg, pool, routesStore, neighborsStore)
+	server := http.NewServer(
+		cfg, sourcesRegistry, pool, routesStore, neighborsStore)
 	go server.Start(ctx)
 
 	<-ctx.Done()

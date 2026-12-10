@@ -3,8 +3,9 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
-	"math/rand"
+	"sync"
 	"time"
 
 	"github.com/alice-lg/alice-lg/pkg/api"
@@ -62,6 +63,22 @@ type RoutesStoreBackend interface {
 		filters *api.SearchFilters,
 		limit uint,
 	) (api.LookupRoutes, error)
+
+	// AddSource registers a source with the backend so it
+	// is included in lookups. Called when a source appears
+	// during a configuration reload.
+	AddSource(
+		ctx context.Context,
+		sourceID string,
+	) error
+
+	// RemoveSource purges all routes for a source and
+	// deregisters it. Called when a source disappears
+	// during a configuration reload.
+	RemoveSource(
+		ctx context.Context,
+		sourceID string,
+	) error
 }
 
 // The RoutesStore holds a mapping of routes,
@@ -72,6 +89,20 @@ type RoutesStore struct {
 	sources   *SourcesStore
 	neighbors *NeighborsStore
 	limit     uint
+
+	// reconcileMu serializes a reload's reconcile against an
+	// in-flight refresh writing back to the backend, so a
+	// result cannot be written for a source the reload just
+	// purged.
+	reconcileMu sync.RWMutex
+
+	// purgeRetry holds removed sources whose purge failed, retried
+	// on the next reconcile; guarded by reconcileMu.
+	purgeRetry map[string]struct{}
+
+	// refreshJitter waits before each refresh; a func so tests
+	// can hold a refresh in the wait or skip it.
+	refreshJitter func()
 }
 
 // NewRoutesStore makes a new store instance
@@ -100,12 +131,61 @@ func NewRoutesStore(
 	// Store refresh information per store
 	sources := NewSourcesStore(cfg, refreshInterval, refreshParallelism)
 	store := &RoutesStore{
-		backend:   backend,
-		sources:   sources,
-		neighbors: neighbors,
-		limit:     cfg.Server.RoutesStoreQueryLimit,
+		backend:       backend,
+		sources:       sources,
+		neighbors:     neighbors,
+		limit:         cfg.Server.RoutesStoreQueryLimit,
+		refreshJitter: sleepRefreshJitter,
+		purgeRetry:    map[string]struct{}{},
 	}
 	return store
+}
+
+// Reconcile aligns the store's sources with the provided
+// configuration. Removed and edited sources are purged from the
+// backend, new and edited sources are registered, and the
+// refresh loop picks them up on its next iteration. Server level
+// settings are not applied on reload. The reconcile is held
+// under the write lock so an in-flight refresh cannot write back
+// a source it purges.
+func (s *RoutesStore) Reconcile(ctx context.Context, cfg *config.Config) error {
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
+
+	added, changed, removed := s.sources.reconcile(cfg)
+	errs := s.retryPurges(ctx)
+	for _, id := range removed {
+		if err := s.backend.RemoveSource(ctx, id); err != nil {
+			log.Println("[routes store] error purging source", id, ":", err)
+			s.purgeRetry[id] = struct{}{}
+			errs = append(errs, fmt.Errorf("purging routes of %s: %w", id, err))
+		}
+	}
+	for _, id := range changed {
+		if err := s.backend.RemoveSource(ctx, id); err != nil {
+			log.Println("[routes store] error purging source", id, ":", err)
+			errs = append(errs, fmt.Errorf("purging routes of %s: %w", id, err))
+			// Registering would drop the table again, with no time
+			// limit; the next refresh registers the source instead.
+			continue
+		}
+		if err := s.backend.AddSource(ctx, id); err != nil {
+			log.Println("[routes store] error registering source", id, ":", err)
+			errs = append(errs, fmt.Errorf("registering %s: %w", id, err))
+		}
+	}
+	for _, id := range added {
+		if err := s.backend.AddSource(ctx, id); err != nil {
+			log.Println("[routes store] error registering source", id, ":", err)
+			errs = append(errs, fmt.Errorf("registering %s: %w", id, err))
+		}
+	}
+	if len(added) > 0 || len(changed) > 0 || len(removed) > 0 {
+		log.Println(
+			"[routes store] reconciled sources: added", added,
+			"changed", changed, "removed", removed)
+	}
+	return errors.Join(errs...)
 }
 
 // Start starts the routes store
@@ -141,34 +221,38 @@ func (s *RoutesStore) safeUpdateSource(ctx context.Context, id string) {
 		return // Nothing to do here
 	}
 
-	if err := s.sources.LockSource(id); err != nil {
+	// The source as locked; a reload that replaces it gets its own refresh.
+	src, err := s.lockSource(id)
+	if err != nil {
 		log.Println("[routes store] could not start routes refresh:", err)
 		return
 	}
 
-	// Apply jitter so, we do not hit everything at once.
-	// TODO: Make configurable
-	time.Sleep(time.Duration(rand.Intn(30)) * time.Second)
-
-	src := s.sources.Get(id)
-	srcName := s.sources.GetName(id)
-
-	log.Println("[routes store] begin routes refresh from", srcName)
-
-	// Prepare for impact.
+	// Prepare for impact. Installed before the jitter sleep, so a
+	// source removed during the sleep cannot take down the process.
 	defer func() {
 		if err := recover(); err != nil {
 			log.Println(
 				"[routes store] recovering after failed routes refresh from",
-				src.Name, "with error:", err)
-			s.sources.RefreshError(id, err)
+				id, "with error:", err)
+			s.refreshError(src, err)
 		}
 	}()
+
+	// Apply jitter so, we do not hit everything at once.
+	s.refreshJitter()
+
+	if src == nil || s.sources.Get(id) != src {
+		return // removed or replaced by a reload during the jitter sleep
+	}
+	srcName := s.sources.GetName(id)
+
+	log.Println("[routes store] begin routes refresh from", srcName)
 
 	if err := s.updateSource(ctx, src); err != nil {
 		log.Println(
 			"[routes store] refreshing routes from", src.Name, "failed:", err)
-		s.sources.RefreshError(id, err)
+		s.refreshError(src, err)
 	} else {
 		status, err := s.sources.GetStatus(id)
 		if err != nil {
@@ -184,7 +268,7 @@ func (s *RoutesStore) updateSource(
 	ctx context.Context,
 	src *config.SourceConfig,
 ) error {
-	if err := s.awaitNeighborStore(ctx, src.ID); err != nil {
+	if err := s.awaitNeighborStore(ctx, src); err != nil {
 		return err
 	}
 
@@ -215,26 +299,90 @@ func (s *RoutesStore) updateSource(
 	lookupRoutes := append(imported, filtered...)
 
 	log.Println("[routes store] importing", len(lookupRoutes), "routes into store from", src.Name)
-	if err = s.backend.SetRoutes(ctx, src.ID, lookupRoutes); err != nil {
+	if err = s.setRoutes(ctx, src, lookupRoutes); err != nil {
+		if errors.Is(err, ErrSourceRemoved) {
+			return nil // source removed during refresh; drop result
+		}
 		return err
 	}
 	log.Println("[routes store] successfully imported", len(lookupRoutes), "routes into store from", src.Name)
 
+	return s.refreshSuccess(src)
+}
+
+// lockSource marks a source busy and returns it, atomically with a
+// reload, so the source refreshed is the one whose status is locked.
+func (s *RoutesStore) lockSource(id string) (*config.SourceConfig, error) {
+	s.reconcileMu.RLock()
+	defer s.reconcileMu.RUnlock()
+
+	if err := s.sources.LockSource(id); err != nil {
+		return nil, err
+	}
+	return s.sources.Get(id), nil
+}
+
+// refreshSuccess marks the refresh done unless a reload replaced
+// or removed the source after its routes were written.
+func (s *RoutesStore) refreshSuccess(src *config.SourceConfig) error {
+	s.reconcileMu.RLock()
+	defer s.reconcileMu.RUnlock()
+
+	if s.sources.Get(src.ID) != src {
+		return nil
+	}
 	return s.sources.RefreshSuccess(src.ID)
+}
+
+// refreshError records a failed refresh unless a reload replaced
+// or removed the source meanwhile.
+func (s *RoutesStore) refreshError(src *config.SourceConfig, err any) {
+	s.reconcileMu.RLock()
+	defer s.reconcileMu.RUnlock()
+
+	if src == nil || s.sources.Get(src.ID) != src {
+		return
+	}
+	s.sources.RefreshError(src.ID, err)
+}
+
+// setRoutes writes a refresh result to the backend unless the
+// source was removed or edited in the meantime. The comparison
+// is by identity, because an edited source is given a new
+// configuration and this result came from the previous one.
+func (s *RoutesStore) setRoutes(
+	ctx context.Context,
+	src *config.SourceConfig,
+	routes api.LookupRoutes,
+) error {
+	s.reconcileMu.RLock()
+	defer s.reconcileMu.RUnlock()
+
+	if s.sources.Get(src.ID) != src {
+		return ErrSourceRemoved
+	}
+	return s.backend.SetRoutes(ctx, src.ID, routes)
 }
 
 // awaitNeighborStore polls the neighbor store state
 // for the sourceID until the context is not longer valid.
 func (s *RoutesStore) awaitNeighborStore(
 	ctx context.Context,
-	srcID string,
+	src *config.SourceConfig,
 ) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 
-		if s.neighbors.IsInitialized(srcID) {
+		// A removed or edited source gets its own refresh, so
+		// stop waiting instead of polling for the life of
+		// the process.
+		if s.sources.Get(src.ID) != src {
+			return ErrSourceRemoved
+		}
+
+		if s.neighbors.IsInitialized(src.ID) {
 			return nil
 		}
 
@@ -275,18 +423,26 @@ func (s *RoutesStore) Stats(ctx context.Context) *api.RoutesStoreStats {
 	rsStats := []api.RouteServerRoutesStats{}
 
 	for _, sourceID := range s.sources.GetSourceIDs() {
+		// The definition is read before the status, so the check after
+		// the count also catches a reload between the two reads.
+		src := s.sources.Get(sourceID)
+		if src == nil {
+			continue // removed by a reload after the snapshot
+		}
 		status, err := s.sources.GetStatus(sourceID)
 		if err != nil {
-			log.Println("[routes store] error while getting source status:", err)
-			continue
+			continue // removed by a reload after the definition was read
 		}
-
-		src := s.sources.Get(sourceID)
 		nImported, nFiltered, err := s.backend.CountRoutesAt(ctx, sourceID)
 		if err != nil {
 			if !errors.Is(err, sources.ErrSourceNotFound) {
 				log.Println("[routes store] error during routes count:", err)
 			}
+		}
+		// A reload can replace the source during the count; its row
+		// would mix the old status with the new definition.
+		if s.sources.Get(sourceID) != src {
+			continue
 		}
 
 		totalImported += nImported
@@ -358,4 +514,25 @@ func (s *RoutesStore) LookupPrefixForNeighbors(
 		}
 	}
 	return s.backend.FindByNeighbors(ctx, query, filters)
+}
+
+// retryPurges purges again the removed sources whose purge failed,
+// and returns the purges that failed again. A source configured
+// again needs none: its first refresh replaces its data. The caller
+// holds reconcileMu.
+func (s *RoutesStore) retryPurges(ctx context.Context) []error {
+	var errs []error
+	for id := range s.purgeRetry {
+		if s.sources.Exists(id) {
+			delete(s.purgeRetry, id)
+			continue
+		}
+		if err := s.backend.RemoveSource(ctx, id); err != nil {
+			log.Println("[routes store] error purging source", id, "again:", err)
+			errs = append(errs, fmt.Errorf("purging %s again: %w", id, err))
+			continue
+		}
+		delete(s.purgeRetry, id)
+	}
+	return errs
 }

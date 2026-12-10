@@ -10,7 +10,10 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"reflect"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-ini/ini"
@@ -200,8 +203,48 @@ type SourceConfig struct {
 	GoBGP       gobgp.Config
 	OpenBGPD    openbgpd.Config
 
-	// Source instance
-	instance sources.Source
+	// Source instance, shared by copies made with WithOrder
+	instance *sourceInstance
+}
+
+// sourceInstance holds the memoized client of a source, so copies
+// of its configuration share one client even before it exists.
+type sourceInstance struct {
+	source sources.Source
+}
+
+// instanceMu guards the memoized instance of every SourceConfig;
+// the other fields are not written after loading.
+var instanceMu sync.Mutex
+
+// Equal compares two source configurations, ignoring the memoized
+// instance, the position in the file (Order) and the values derived
+// from settings outside the source, so only an edited source differs.
+func (cfg *SourceConfig) Equal(other *SourceConfig) bool {
+	if cfg == nil || other == nil {
+		return cfg == other
+	}
+	instanceMu.Lock()
+	a, b := *cfg, *other
+	instanceMu.Unlock()
+	a.instance, b.instance = nil, nil
+	a.Order, b.Order = 0, 0
+	a.Birdwatcher.StreamParserThrottle, b.Birdwatcher.StreamParserThrottle = 0, 0
+	a.OpenBGPD.RejectCommunities, b.OpenBGPD.RejectCommunities = nil, nil
+	return reflect.DeepEqual(a, b)
+}
+
+// WithOrder returns a copy at a new position in the file that
+// shares the memoized instance.
+func (cfg *SourceConfig) WithOrder(order int) *SourceConfig {
+	instanceMu.Lock()
+	if cfg.instance == nil {
+		cfg.instance = &sourceInstance{}
+	}
+	moved := *cfg
+	instanceMu.Unlock()
+	moved.Order = order
+	return &moved
 }
 
 // Config is the application configuration
@@ -989,6 +1032,11 @@ func loadConfigFile(file string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	if server.StoreBackend == "postgres" {
+		if err := CheckRoutesTables(sources); err != nil {
+			return nil, err
+		}
+	}
 
 	// Get UI configurations
 	ui, err := getUIConfig(parsedConfig)
@@ -1015,6 +1063,41 @@ func loadConfigFile(file string) (*Config, error) {
 	return config, nil
 }
 
+// reNonTableChar matches the characters of a source ID that a
+// Postgres routes table name replaces with an underscore.
+var reNonTableChar = regexp.MustCompile(`[^a-zA-Z0-9]`)
+
+// maxIdentifierBytes is the length PostgreSQL cuts an identifier to.
+const maxIdentifierBytes = 63
+
+// RoutesTableName returns the name of the Postgres routes table
+// that holds the routes of a source, as PostgreSQL stores it: an
+// unquoted name is folded to lower case and cut to 63 bytes.
+func RoutesTableName(sourceID string) string {
+	name := strings.ToLower(
+		"routes_" + reNonTableChar.ReplaceAllString(sourceID, "_"))
+	if len(name) > maxIdentifierBytes {
+		name = name[:maxIdentifierBytes]
+	}
+	return name
+}
+
+// CheckRoutesTables refuses sources whose IDs map to the same
+// Postgres routes table, as they would overwrite each other.
+func CheckRoutesTables(sources []*SourceConfig) error {
+	seen := make(map[string]string, len(sources))
+	for _, src := range sources {
+		tbl := RoutesTableName(src.ID)
+		if other, ok := seen[tbl]; ok {
+			return fmt.Errorf(
+				"sources %s and %s share the postgres routes table %s",
+				other, src.ID, tbl)
+		}
+		seen[tbl] = src.ID
+	}
+	return nil
+}
+
 // ErrNoSources is returned for a configuration that
 // defines no sources.
 var ErrNoSources = errors.New("configuration defines no sources")
@@ -1035,8 +1118,13 @@ func Check(file string) (*Config, error) {
 
 // GetInstance gets a source instance from config
 func (cfg *SourceConfig) GetInstance() sources.Source {
-	if cfg.instance != nil {
-		return cfg.instance
+	instanceMu.Lock()
+	defer instanceMu.Unlock()
+	if cfg.instance == nil {
+		cfg.instance = &sourceInstance{}
+	}
+	if cfg.instance.source != nil {
+		return cfg.instance.source
 	}
 
 	var instance sources.Source
@@ -1051,7 +1139,7 @@ func (cfg *SourceConfig) GetInstance() sources.Source {
 		instance = openbgpd.NewBgplgdSource(&cfg.OpenBGPD)
 	}
 
-	cfg.instance = instance
+	cfg.instance.source = instance
 	return instance
 }
 

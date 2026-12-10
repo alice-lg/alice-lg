@@ -7,11 +7,15 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/alice-lg/alice-lg/pkg/config"
+	"github.com/alice-lg/alice-lg/pkg/store"
+	"github.com/alice-lg/alice-lg/pkg/store/backends/memory"
 )
 
 // runMainEnv makes the test binary run main instead of the tests,
@@ -96,5 +100,62 @@ func TestCheckFlagRefusesConfigWithoutSources(t *testing.T) {
 	out, code := runAliceLG(t, "-check", "-config", file)
 	if code == 0 {
 		t.Errorf("expected a non-zero exit status, got 0 with %q", out)
+	}
+}
+
+// TestHandleReloadSignalsReloadsOnSIGHUP proves a SIGHUP sent to the
+// process reloads the sources from the configuration file.
+func TestHandleReloadSignalsReloadsOnSIGHUP(t *testing.T) {
+	one := "[source.rs1]\nname = rs1\n[source.rs1.birdwatcher]\n" +
+		"api = http://198.51.100.1:29184/\ntype = multi_table\n"
+	two := one + "[source.rs2]\nname = rs2\n[source.rs2.birdwatcher]\n" +
+		"api = http://198.51.100.2:29184/\ntype = multi_table\n"
+
+	file := filepath.Join(t.TempDir(), "alice.conf")
+	if err := os.WriteFile(file, []byte(two), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadConfig(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry := store.NewSourcesRegistry(cfg)
+	neighbors := store.NewNeighborsStore(cfg, memory.NewNeighborsBackend())
+	routes := store.NewRoutesStore(neighbors, cfg, memory.NewRoutesBackend())
+	reloader := store.NewReloader(cfg, registry, routes, neighbors)
+
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGHUP)
+	defer signal.Stop(signals)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		handleReloadSignals(ctx, signals, reloader)
+		close(stopped)
+	}()
+
+	if err := os.WriteFile(file, []byte(one), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for registry.SourceByID("rs2") != nil {
+		if time.Now().After(deadline) {
+			t.Fatal("SIGHUP did not reload the sources")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if registry.SourceByID("rs1") == nil {
+		t.Error("rs1 should still be served after the reload")
+	}
+
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the signal handler did not stop with its context")
 	}
 }

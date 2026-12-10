@@ -25,7 +25,11 @@ type metrics struct {
 // StartMetrics initializes a metrics object and registers it as a prometheus.Collector
 func StartMetrics(ctx context.Context, s *NeighborsStore) {
 	log.Println("[metrics] Initializing export.")
+	prometheus.MustRegister(newMetrics(ctx, s))
+}
 
+// newMetrics builds the collector without registering it.
+func newMetrics(ctx context.Context, s *NeighborsStore) *metrics {
 	labels := []string{
 		// The route server ID
 		"route_server_id",
@@ -79,7 +83,7 @@ func StartMetrics(ctx context.Context, s *NeighborsStore) {
 		labels, nil,
 	)
 
-	m := &metrics{
+	return &metrics{
 		neighborsStore: s,
 		ctx:            ctx,
 
@@ -92,8 +96,6 @@ func StartMetrics(ctx context.Context, s *NeighborsStore) {
 		routesPreferred: routesPreferred,
 		routesAccepted:  routesAccepted,
 	}
-
-	prometheus.MustRegister(m)
 }
 
 // Describe implements prometheus.Collector and passes the descriptions of all the metrics we'll report
@@ -114,13 +116,19 @@ func (m *metrics) Collect(ch chan<- prometheus.Metric) {
 	// For all route servers, fetch neighbors list and
 	// update statistics.
 	for _, rsID := range rsIDs {
-		if !m.neighborsStore.IsInitialized(rsID) {
-			continue // No data from RS yet
-		}
+		// A reload can remove the source after the snapshot.
 		rs := m.neighborsStore.sources.Get(rsID)
+		if rs == nil || !m.neighborsStore.IsInitialized(rsID) {
+			continue // Removed, or no data from RS yet
+		}
 
 		neighbors, err := m.neighborsStore.GetNeighborsAt(m.ctx, rsID)
 		if err != nil {
+			continue
+		}
+		// A reload can replace the source during the read, and the
+		// neighbors would then carry the old source's labels.
+		if m.neighborsStore.sources.Get(rsID) != rs {
 			continue
 		}
 

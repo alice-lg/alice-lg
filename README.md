@@ -210,6 +210,15 @@ It loads exactly the named file, prints its source count and exits.
 The exit status is non-zero when the file is missing, fails to load
 or defines no sources.
 
+Sending `SIGHUP` reloads the sources from the configuration file
+without a restart. Sources that remain keep their warmed data, new
+sources are fetched, edited ones are fetched again and removed ones
+are purged. A file that `-check` would refuse is refused, and the
+running sources stay. Settings outside the sources, such as the
+listen address or the store backend, are read at startup only and
+need a restart. A removed or edited GoBGP source keeps its
+connection open until the process exits.
+
 ## Customization
 
 Alice now supports custom themes!

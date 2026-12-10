@@ -172,3 +172,64 @@ func TestCheckRefusesUnparseableConfig(t *testing.T) {
 		t.Error("expected a parse error")
 	}
 }
+
+// TestRoutesTableName proves a source ID maps to its Postgres
+// routes table with every character other than a letter or a
+// digit replaced by an underscore.
+func TestRoutesTableName(t *testing.T) {
+	if got := RoutesTableName("rs-1.v4"); got != "routes_rs_1_v4" {
+		t.Errorf("expected routes_rs_1_v4, got %s", got)
+	}
+	if got := RoutesTableName("RS1"); got != "routes_rs1" {
+		t.Errorf("expected the name folded to routes_rs1, got %s", got)
+	}
+	long := RoutesTableName(strings.Repeat("a", 80))
+	if len(long) != 63 || long != "routes_"+strings.Repeat("a", 56) {
+		t.Errorf("expected the name cut to 63 bytes, got %d bytes: %s", len(long), long)
+	}
+}
+
+// TestLoadConfigRefusesCollidingRoutesTables proves a configuration
+// for the Postgres store fails to load when two source IDs map to
+// the same routes table, and loads with the memory store.
+func TestLoadConfigRefusesCollidingRoutesTables(t *testing.T) {
+	sources := `
+[source.rs-1]
+name = rs-1
+[source.rs-1.birdwatcher]
+api = http://198.51.100.1:29184/
+type = multi_table
+
+[source.rs_1]
+name = rs_1
+[source.rs_1.birdwatcher]
+api = http://198.51.100.2:29184/
+type = multi_table
+`
+	_, err := LoadConfig(writeConfig(t, "[server]\nstore_backend = postgres\n"+sources))
+	if err == nil || !strings.Contains(err.Error(), "routes_rs_1") {
+		t.Errorf("expected a shared routes table error, got %v", err)
+	}
+	if _, err := LoadConfig(writeConfig(t, "[server]\nstore_backend = memory\n"+sources)); err != nil {
+		t.Errorf("the memory store should accept the sources: %v", err)
+	}
+}
+
+// TestCheckRoutesTablesComparesStoredNames proves IDs that differ
+// only in case, or only past the 63 bytes PostgreSQL keeps, are
+// refused as sharing a routes table.
+func TestCheckRoutesTablesComparesStoredNames(t *testing.T) {
+	long := strings.Repeat("a", 60)
+	for _, ids := range [][2]string{
+		{"RS1", "rs1"},
+		{long + "x", long + "y"},
+	} {
+		err := CheckRoutesTables([]*SourceConfig{{ID: ids[0]}, {ID: ids[1]}})
+		if err == nil {
+			t.Errorf("expected %s and %s to share a routes table", ids[0], ids[1])
+		}
+	}
+	if err := CheckRoutesTables([]*SourceConfig{{ID: "rs1"}, {ID: "rs2"}}); err != nil {
+		t.Errorf("rs1 and rs2 should not share a routes table: %v", err)
+	}
+}
