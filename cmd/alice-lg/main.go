@@ -72,7 +72,20 @@ func main() {
 	memprofile := flag.String(
 		"memprofile", "", "write memory profile to `file`",
 	)
+	checkFlag := flag.Bool(
+		"check", false,
+		"Check the configuration file and exit.",
+	)
 	flag.Parse()
+
+	if *checkFlag {
+		cfg, err := config.Check(*configFilenameFlag)
+		if err != nil {
+			log.Fatal("configuration check failed: ", err)
+		}
+		fmt.Printf("%s: ok, %d sources\n", cfg.File, len(cfg.Sources))
+		return
+	}
 
 	if *memprofile != "" {
 		go startMemoryProfile(*memprofile)

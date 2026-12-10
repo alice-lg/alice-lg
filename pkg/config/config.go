@@ -768,7 +768,9 @@ func getSources(config *ini.File) ([]*SourceConfig, error) {
 
 			if sourceType != "single_table" &&
 				sourceType != "multi_table" {
-				log.Fatal("Configuration error (birdwatcher source) unknown birdwatcher type:", sourceType)
+				return nil, fmt.Errorf(
+					"unknown birdwatcher type '%s' in source %s",
+					sourceType, srcCfg.ID)
 			}
 
 			c := birdwatcher.Config{
@@ -816,6 +818,12 @@ func getSources(config *ini.File) ([]*SourceConfig, error) {
 			//  - processing_timeout
 			if c.ProcessingTimeout == 0 {
 				c.ProcessingTimeout = 300
+			}
+			// Checked here, as building the client exits the
+			// process on a bad certificate or host.
+			if err := gobgp.Check(c); err != nil {
+				return nil, fmt.Errorf(
+					"gobgp source %s: %w", srcCfg.ID, err)
 			}
 
 			srcCfg.GoBGP = c
@@ -875,7 +883,7 @@ func getSources(config *ini.File) ([]*SourceConfig, error) {
 
 // preprocessConfig parses the variables in the config
 // and applies it to the rest of the config.
-func preprocessConfig(data []byte) []byte {
+func preprocessConfig(data []byte) ([]byte, error) {
 	lines := bytes.Split(data, []byte("\n"))
 	config := make([][]byte, 0, len(lines))
 
@@ -883,7 +891,10 @@ func preprocessConfig(data []byte) []byte {
 	for _, line := range lines {
 		l := strings.TrimSpace(string(line))
 		if strings.HasPrefix(l, "$") {
-			expMap.AddExpr(l[1:])
+			if err := expMap.AddExpr(l[1:]); err != nil {
+				return nil, fmt.Errorf(
+					"error expanding declaration in config: %s: %w", l, err)
+			}
 			continue
 		}
 		config = append(config, line)
@@ -895,11 +906,12 @@ func preprocessConfig(data []byte) []byte {
 		l := string(line)
 		exp, err := expMap.Expand(l)
 		if err != nil {
-			log.Fatal("Error expanding expression in config:", l, err)
+			return nil, fmt.Errorf(
+				"error expanding expression in config: %s: %w", l, err)
 		}
 		configLines = append(configLines, exp...)
 	}
-	return []byte(strings.Join(configLines, "\n"))
+	return []byte(strings.Join(configLines, "\n")), nil
 }
 
 // LoadConfig reads a configuration from a file.
@@ -909,13 +921,21 @@ func LoadConfig(file string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	return loadConfigFile(file)
+}
 
+// loadConfigFile loads the configuration from exactly the named
+// file, without the fallback filenames LoadConfig tries.
+func loadConfigFile(file string) (*Config, error) {
 	// Read the config file and preprocess it
 	configData, err := os.ReadFile(file)
 	if err != nil {
 		return nil, err
 	}
-	configData = preprocessConfig(configData)
+	configData, err = preprocessConfig(configData)
+	if err != nil {
+		return nil, err
+	}
 
 	// Load configuration, but handle bgp communities section
 	// with our own parser
@@ -993,6 +1013,24 @@ func LoadConfig(file string) (*Config, error) {
 	}
 
 	return config, nil
+}
+
+// ErrNoSources is returned for a configuration that
+// defines no sources.
+var ErrNoSources = errors.New("configuration defines no sources")
+
+// Check loads the configuration from exactly the named file,
+// without the fallback filenames LoadConfig tries, and refuses
+// a configuration that defines no sources.
+func Check(file string) (*Config, error) {
+	cfg, err := loadConfigFile(file)
+	if err != nil {
+		return nil, err
+	}
+	if len(cfg.Sources) == 0 {
+		return nil, ErrNoSources
+	}
+	return cfg, nil
 }
 
 // GetInstance gets a source instance from config

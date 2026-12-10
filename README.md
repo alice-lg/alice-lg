@@ -160,13 +160,15 @@ host = rs2.example.com:50051
 # ProcessingTimeout is a timeout in seconds configured per gRPC call to a given GoBGP daemon
 processing_timeout = 300
 ```
-Configure TLS with:
+TLS is on by default. Point it at the PEM certificate that
+verifies the GoBGP daemon with:
 ```ini
 tls_crt = /path/to/cert
 tls_common_name = "common name"
 ```
 
-You can disable TLS with `insecure = true`.
+or disable it with `insecure = true`. A source with neither, or
+with a `tls_crt` that cannot be read, fails the configuration load.
 
 [OpenBGPD](https://www.openbgpd.org/) via `openbgpd-state-server`:
 ```ini
@@ -200,6 +202,13 @@ Launch the server by running
 
     ./bin/alice-lg-linux-amd64
 
+To check a configuration file without starting the server, run
+
+    ./bin/alice-lg-linux-amd64 -check -config /etc/alice-lg/alice.conf
+
+It loads exactly the named file, prints its source count and exits.
+The exit status is non-zero when the file is missing, fails to load
+or defines no sources.
 
 ## Customization
 
