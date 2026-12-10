@@ -219,6 +219,16 @@ listen address or the store backend, are read at startup only and
 need a restart. A removed or edited GoBGP source keeps its
 connection open until the process exits.
 
+To reload without a signal, start with `-watch-config` and an
+interval, for example `-watch-config 1m`. The file is then read at
+that interval, and the sources are reloaded once two reads in a
+row return the same contents that differ from the file they came
+from. A file caught in the middle of a write is therefore not
+applied unless the write takes longer than the interval; writing
+to a temporary file and renaming it into place avoids that case.
+A file that is refused is tried again at every interval until it
+is fixed.
+
 ## Customization
 
 Alice now supports custom themes!

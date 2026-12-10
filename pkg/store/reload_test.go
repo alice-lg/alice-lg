@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"os"
 	"path/filepath"
@@ -392,5 +393,291 @@ func TestReloaderReportsFailedPurge(t *testing.T) {
 	be.fail = false
 	if err := f.reloader.Reload(context.Background()); err != nil {
 		t.Fatal("expected the retried purge to succeed:", err)
+	}
+}
+
+// poll runs one watcher poll and fails the test unless it tried a
+// reload exactly when wantTried says so.
+func poll(t *testing.T, r *Reloader, wantTried bool) error {
+	t.Helper()
+	tried, err := r.reloadIfChanged(context.Background())
+	if tried != wantTried {
+		t.Fatalf("expected tried %v, got %v with %v", wantTried, tried, err)
+	}
+	return err
+}
+
+// TestReloaderWatchSkipsUnchangedFile proves a poll of the file the
+// running sources came from does not reload.
+func TestReloaderWatchSkipsUnchangedFile(t *testing.T) {
+	f := newReloadFixture(t, configTwoSources)
+
+	for i := 0; i < 2; i++ {
+		if err := poll(t, f.reloader, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestReloaderWatchAppliesChangedFile proves a changed file is
+// reloaded on the second poll that reads it.
+func TestReloaderWatchAppliesChangedFile(t *testing.T) {
+	f := newReloadFixture(t, configTwoSources)
+
+	writeReloadConfig(t, f.path, configOneSource)
+	if err := poll(t, f.reloader, false); err != nil {
+		t.Fatal(err)
+	}
+	f.assertSources(t, "rs1", "rs2")
+	if err := poll(t, f.reloader, true); err != nil {
+		t.Fatal(err)
+	}
+	f.assertSources(t, "rs1")
+}
+
+// TestReloaderWatchAppliesChangeMadeBeforeStart proves a file changed
+// after the running configuration was loaded, but before the reloader
+// was created, is applied by the watcher.
+func TestReloaderWatchAppliesChangeMadeBeforeStart(t *testing.T) {
+	f := newReloadFixture(t, configTwoSources)
+
+	writeReloadConfig(t, f.path, configOneSource)
+	r := NewReloader(f.cfg, f.registry, f.routes, f.neighbors)
+	if err := poll(t, r, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := poll(t, r, true); err != nil {
+		t.Fatal(err)
+	}
+	f.assertSources(t, "rs1")
+}
+
+// TestReloaderWatchSkipsFileAppliedOnSIGHUP proves the watcher does
+// not apply a file again after a reload on SIGHUP applied it.
+func TestReloaderWatchSkipsFileAppliedOnSIGHUP(t *testing.T) {
+	f := newReloadFixture(t, configTwoSources)
+
+	writeReloadConfig(t, f.path, configOneSource)
+	if err := poll(t, f.reloader, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.reloader.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := poll(t, f.reloader, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestReloaderWatchRetriesRefusedFile proves a refused file is tried
+// again on every poll, and applied once it is fixed.
+func TestReloaderWatchRetriesRefusedFile(t *testing.T) {
+	f := newReloadFixture(t, configTwoSources)
+
+	writeReloadConfig(t, f.path, configBroken)
+	if err := poll(t, f.reloader, false); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := poll(t, f.reloader, true); err == nil {
+			t.Fatalf("poll %d: expected the broken file to be refused", i)
+		}
+	}
+	f.assertSources(t, "rs1", "rs2")
+
+	writeReloadConfig(t, f.path, configOneSource)
+	if err := poll(t, f.reloader, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := poll(t, f.reloader, true); err != nil {
+		t.Fatal(err)
+	}
+	f.assertSources(t, "rs1")
+}
+
+// TestReloaderWatchSkipsFileCaughtMidWrite proves contents that one
+// poll reads, but the next poll finds changed, are not applied: a
+// file cut off before its last source still parses.
+func TestReloaderWatchSkipsFileCaughtMidWrite(t *testing.T) {
+	f := newReloadFixture(t, configTwoSources)
+	held := f.registry.SourceByID("rs2")
+
+	writeReloadConfig(t, f.path, configOneSource) // cut before rs2
+	if err := poll(t, f.reloader, false); err != nil {
+		t.Fatal(err)
+	}
+	writeReloadConfig(t, f.path, configTwoSources) // the write completes
+	if err := poll(t, f.reloader, false); err != nil {
+		t.Fatal(err)
+	}
+	f.assertSources(t, "rs1", "rs2")
+	if f.registry.SourceByID("rs2") != held {
+		t.Error("rs2 should keep its configuration and client")
+	}
+}
+
+// TestReloaderWatchReportsMissingFile proves a poll after the file
+// was removed reports the error, tries no reload and keeps the
+// sources, and that the file is applied only after two polls once
+// it is back.
+func TestReloaderWatchReportsMissingFile(t *testing.T) {
+	f := newReloadFixture(t, configTwoSources)
+
+	if err := os.Remove(f.path); err != nil {
+		t.Fatal(err)
+	}
+	if err := poll(t, f.reloader, false); err == nil {
+		t.Error("expected the read error for a missing file")
+	}
+	f.assertSources(t, "rs1", "rs2")
+
+	writeReloadConfig(t, f.path, configOneSource)
+	if err := poll(t, f.reloader, false); err != nil {
+		t.Fatal(err)
+	}
+	f.assertSources(t, "rs1", "rs2")
+	if err := poll(t, f.reloader, true); err != nil {
+		t.Fatal(err)
+	}
+	f.assertSources(t, "rs1")
+}
+
+// TestReloaderWatchAppliesChangeAndStops proves the polling loop
+// applies a changed file and ends when its context is done.
+func TestReloaderWatchAppliesChangeAndStops(t *testing.T) {
+	f := newReloadFixture(t, configTwoSources)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopped := make(chan struct{})
+	go func() {
+		f.reloader.Watch(ctx, 10*time.Millisecond)
+		close(stopped)
+	}()
+
+	writeReloadConfig(t, f.path, configOneSource)
+	deadline := time.Now().Add(5 * time.Second)
+	for f.registry.SourceByID("rs2") != nil {
+		if time.Now().After(deadline) {
+			t.Fatal("the watcher did not apply the changed file")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watcher did not stop after its context was done")
+	}
+}
+
+// TestReloaderWatchClearsPendingOnRunningContents proves a poll that
+// reads the running contents again forgets the newer file it saw, so
+// contents that alternate are applied only after two polls in a row.
+func TestReloaderWatchClearsPendingOnRunningContents(t *testing.T) {
+	f := newReloadFixture(t, configTwoSources)
+
+	writeReloadConfig(t, f.path, configOneSource)
+	if err := poll(t, f.reloader, false); err != nil {
+		t.Fatal(err)
+	}
+	writeReloadConfig(t, f.path, configTwoSources) // the running contents
+	if err := poll(t, f.reloader, false); err != nil {
+		t.Fatal(err)
+	}
+	writeReloadConfig(t, f.path, configOneSource)
+	if err := poll(t, f.reloader, false); err != nil {
+		t.Fatal(err)
+	}
+	f.assertSources(t, "rs1", "rs2")
+	if err := poll(t, f.reloader, true); err != nil {
+		t.Fatal(err)
+	}
+	f.assertSources(t, "rs1")
+}
+
+// TestReloaderWatchClearsPendingOnUnreadableFile proves a poll that
+// cannot read the file forgets the newer file it saw before.
+func TestReloaderWatchClearsPendingOnUnreadableFile(t *testing.T) {
+	f := newReloadFixture(t, configTwoSources)
+
+	writeReloadConfig(t, f.path, configOneSource)
+	if err := poll(t, f.reloader, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(f.path); err != nil {
+		t.Fatal(err)
+	}
+	if err := poll(t, f.reloader, false); err == nil {
+		t.Fatal("expected the read error for a missing file")
+	}
+	writeReloadConfig(t, f.path, configOneSource)
+	if err := poll(t, f.reloader, false); err != nil {
+		t.Fatal(err)
+	}
+	f.assertSources(t, "rs1", "rs2")
+	if err := poll(t, f.reloader, true); err != nil {
+		t.Fatal(err)
+	}
+	f.assertSources(t, "rs1")
+}
+
+// TestReloaderRefusesFileChangedAfterConfirmation proves a reload for
+// contents that the polls confirmed refuses the file when it changed
+// since, and that the next polls apply the new contents.
+func TestReloaderRefusesFileChangedAfterConfirmation(t *testing.T) {
+	f := newReloadFixture(t, configTwoSources)
+
+	confirmed := sha256.Sum256([]byte(configOneSource))
+	writeReloadConfig(t, f.path, configOneSource+"\n# a later write\n")
+	f.reloader.mu.Lock()
+	err := f.reloader.reload(context.Background(), &confirmed)
+	f.reloader.mu.Unlock()
+	if !errors.Is(err, errFileChangedDuringReload) {
+		t.Fatalf("expected the changed file to be refused, got %v", err)
+	}
+	f.assertSources(t, "rs1", "rs2")
+
+	if err := poll(t, f.reloader, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := poll(t, f.reloader, true); err != nil {
+		t.Fatal(err)
+	}
+	f.assertSources(t, "rs1")
+}
+
+// TestReloaderWatchWaitsAnIntervalAfterEachPoll proves a poll held up
+// by a reload on SIGHUP is not followed at once by another, which could
+// confirm a file that is still being written.
+func TestReloaderWatchWaitsAnIntervalAfterEachPoll(t *testing.T) {
+	const interval = 100 * time.Millisecond
+	f := newReloadFixture(t, configTwoSources)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	f.reloader.mu.Lock() // a reload on SIGHUP that takes several intervals
+	go f.reloader.Watch(ctx, interval)
+	writeReloadConfig(t, f.path, configOneSource) // a write in progress
+	time.Sleep(3 * interval)
+	f.reloader.mu.Unlock()
+
+	// The write completes, back to the running contents, well within
+	// one interval of the held-up poll.
+	time.Sleep(interval / 10)
+	writeReloadConfig(t, f.path, configTwoSources)
+
+	// Checked before two spaced polls could apply anything, and again
+	// after, as two later polls would restore the complete file.
+	time.Sleep(interval / 2)
+	if f.registry.SourceByID("rs2") == nil {
+		t.Fatal("two polls in a row applied a file that was still being written")
+	}
+	time.Sleep(3 * interval)
+	if f.registry.SourceByID("rs2") == nil {
+		t.Error("the running sources changed although the file is back to them")
 	}
 }

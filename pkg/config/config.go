@@ -6,6 +6,7 @@ package config
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log"
@@ -255,6 +256,9 @@ type Config struct {
 	UI           UIConfig
 	Sources      []*SourceConfig
 	File         string
+
+	// Hash is the sha256 of the file as it was read.
+	Hash [sha256.Size]byte
 }
 
 // SourceByID returns a source from the config by id
@@ -975,6 +979,7 @@ func loadConfigFile(file string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	hash := sha256.Sum256(configData)
 	configData, err = preprocessConfig(configData)
 	if err != nil {
 		return nil, err
@@ -1058,6 +1063,7 @@ func loadConfigFile(file string) (*Config, error) {
 		UI:           ui,
 		Sources:      sources,
 		File:         file,
+		Hash:         hash,
 	}
 
 	return config, nil

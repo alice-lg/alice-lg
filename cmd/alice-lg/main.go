@@ -96,6 +96,11 @@ func main() {
 		"check", false,
 		"Check the configuration file and exit.",
 	)
+	watchConfig := flag.Duration(
+		"watch-config", 0,
+		"Reload the sources when the configuration file changes, "+
+			"polling at this interval. Off when 0.",
+	)
 	flag.Parse()
 
 	if *checkFlag {
@@ -184,10 +189,14 @@ func main() {
 	// Start the Housekeeping
 	go store.StartHousekeeping(ctx, cfg, sourcesRegistry)
 
-	// Reload the source configuration in place on SIGHUP
+	// Reload the source configuration in place on SIGHUP, and
+	// when the file changes if -watch-config is set
 	reloader := store.NewReloader(
 		cfg, sourcesRegistry, routesStore, neighborsStore)
 	go handleReloadSignals(ctx, reloadSignals, reloader)
+	if *watchConfig > 0 {
+		go reloader.Watch(ctx, *watchConfig)
+	}
 
 	// Start HTTP API
 	server := http.NewServer(
