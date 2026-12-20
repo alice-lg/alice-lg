@@ -42,7 +42,8 @@ func (w *mrtWriter) write(
 }
 
 // writeMRT encodes ordered paths. All peers are part of the
-// peer index table, even if there is no path.
+// peer index table, even if there is no path. If the backend always
+// has a LOCAL_PREF, a value of 0 is encoded as well.
 func writeMRT(
 	out io.Writer,
 	at time.Time,
@@ -50,6 +51,7 @@ func writeMRT(
 	viewName string,
 	peers []*peer,
 	paths []ribPath,
+	zeroLocalPref bool,
 ) error {
 	w := &mrtWriter{out: out, time: at}
 
@@ -89,7 +91,7 @@ func writeMRT(
 				uint16(p.peer),
 				uint32(max(0, min(originated, at.Unix()))),
 				0,
-				pathAttributes(prefix, p.route.BGP),
+				pathAttributes(prefix, p.route.BGP, zeroLocalPref),
 				false))
 		}
 
@@ -116,6 +118,7 @@ func writeMRT(
 func pathAttributes(
 	prefix netip.Prefix,
 	info *api.BGPInfo,
+	zeroLocalPref bool,
 ) []bgp.PathAttributeInterface {
 	attrs := []bgp.PathAttributeInterface{
 		bgp.NewPathAttributeOrigin(originAttribute(info.Origin)),
@@ -130,7 +133,10 @@ func pathAttributes(
 	if info.Med > 0 && info.Med <= math.MaxUint32 {
 		attrs = append(attrs, bgp.NewPathAttributeMultiExitDisc(uint32(info.Med)))
 	}
-	if info.LocalPref > 0 && info.LocalPref <= math.MaxUint32 {
+	// 0 is common for GRACEFUL_SHUTDOWN (RFC 8326). When left out,
+	// readers would assume the default.
+	if (info.LocalPref > 0 || (info.LocalPref == 0 && zeroLocalPref)) &&
+		info.LocalPref <= math.MaxUint32 {
 		attrs = append(attrs, bgp.NewPathAttributeLocalPref(uint32(info.LocalPref)))
 	}
 	if info.AtomicAggregate {
