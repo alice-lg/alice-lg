@@ -3,6 +3,9 @@ package config
 import (
 	"testing"
 
+	"github.com/go-ini/ini"
+
+	"github.com/alice-lg/alice-lg/pkg/api"
 	"github.com/alice-lg/alice-lg/pkg/sources/birdwatcher"
 	"github.com/alice-lg/alice-lg/pkg/sources/gobgp"
 )
@@ -169,6 +172,53 @@ func TestBlackholeParsing(t *testing.T) {
 
 	if rs1.Blackholes[0] != "10.23.6.666" {
 		t.Error("Unexpected blackhole, got:", rs1.Blackholes[0])
+	}
+}
+
+func TestHiddenNeighborsParsing(t *testing.T) {
+	config, err := LoadConfig("testdata/alice.conf")
+	if err != nil {
+		t.Fatal("Could not load test config:", err)
+	}
+	rs1 := config.Sources[0]
+
+	for _, n := range []*api.Neighbor{
+		{ID: "AS64497_1", Address: "10.23.6.1"},
+		{ID: "AS64497_1", Address: "2001:db8::1"},
+		{ID: "AS64496_1", Address: "192.0.2.1"},
+	} {
+		if !rs1.HiddenNeighbors.Match(n) {
+			t.Error("Expected neighbor to be hidden:", n.ID, n.Address)
+		}
+		if !rs1.Birdwatcher.HiddenNeighbors.Match(n) {
+			t.Error("Expected neighbor to be hidden in backend:", n.ID, n.Address)
+		}
+	}
+
+	visible := &api.Neighbor{ID: "AS64497_1", Address: "192.0.2.1"}
+	for _, src := range config.Sources {
+		if src.HiddenNeighbors.Match(visible) {
+			t.Error("Expected neighbor to be visible on:", src.ID)
+		}
+	}
+}
+
+func TestHiddenNeighborsInvalid(t *testing.T) {
+	config, err := ini.Load([]byte(`
+[source.rs0]
+name = rs0
+hidden_neighbors = 10.23.0.0/16, *invalid(
+[source.rs0.birdwatcher]
+api = http://localhost:29184/
+type = single_table
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := getSources(config); err == nil {
+		t.Error("Expected an error for an invalid pattern")
+	} else {
+		t.Log(err)
 	}
 }
 

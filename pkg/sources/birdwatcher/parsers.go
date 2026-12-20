@@ -234,6 +234,9 @@ func parseNeighbors(bird ClientResponse, config Config) (api.Neighbors, error) {
 			Details: protocol,
 		}
 
+		if config.HiddenNeighbors.Match(neighbor) {
+			continue
+		}
 		neighbors = append(neighbors, neighbor)
 	}
 
@@ -259,6 +262,9 @@ func parseNeighborsShort(bird ClientResponse, config Config) (api.NeighborsStatu
 			Since: uptime,
 		}
 
+		if config.HiddenNeighbors.Match(neighbor) {
+			continue
+		}
 		neighbors = append(neighbors, neighbor)
 	}
 

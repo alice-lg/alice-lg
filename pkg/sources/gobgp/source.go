@@ -117,6 +117,10 @@ func (gobgp *GoBGP) NeighborsStatus(
 
 		ns := api.NeighborStatus{}
 		ns.ID = PeerHash(_resp.Peer)
+		ns.Address = _resp.Peer.State.NeighborAddress
+		if gobgp.config.HiddenNeighbors.Match(&ns) {
+			continue
+		}
 
 		switch _resp.Peer.State.SessionState {
 		case gobgpapi.PeerState_ESTABLISHED:
@@ -197,6 +201,9 @@ func (gobgp *GoBGP) Neighbors(
 		neigh.ID = PeerHash(_resp.Peer)
 		neigh.RouteServerID = gobgp.config.ID
 
+		if gobgp.config.HiddenNeighbors.Match(&neigh) {
+			continue
+		}
 		response.Neighbors = append(response.Neighbors, &neigh)
 		for _, afiSafi := range _resp.Peer.AfiSafis {
 			neigh.RoutesReceived += int(afiSafi.State.Received)

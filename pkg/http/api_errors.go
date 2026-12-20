@@ -32,7 +32,8 @@ func (err ErrTimeout) Error() string {
 
 // Variables
 var (
-	ErrSourceNotFound = &ErrResourceNotFoundError{}
+	ErrSourceNotFound   = &ErrResourceNotFoundError{}
+	ErrNeighborNotFound = &ErrResourceNotFoundError{}
 )
 
 // Error tags

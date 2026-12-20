@@ -150,7 +150,7 @@ func (src *BgplgdSource) Neighbors(
 		return nil, err
 	}
 
-	nb, err := decodeNeighbors(body)
+	nb, err := decodeNeighbors(body, src.cfg.HiddenNeighbors)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +203,7 @@ func (src *BgplgdSource) NeighborsSummary(
 		return nil, err
 	}
 
-	nb, err := decodeNeighbors(body)
+	nb, err := decodeNeighbors(body, src.cfg.HiddenNeighbors)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +244,7 @@ func (src *BgplgdSource) NeighborsStatus(
 		return nil, err
 	}
 
-	nb, err := decodeNeighborsStatus(body)
+	nb, err := decodeNeighborsStatus(body, src.cfg.HiddenNeighbors)
 	if err != nil {
 		return nil, err
 	}
