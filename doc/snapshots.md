@@ -104,3 +104,17 @@ location /data/ {
     limit_conn downloads 4;
 }
 ```
+
+## The data page
+
+The page `/data` shows the latest snapshot of all sources with the files and how to use
+them. The title and introduction can be changed in a theme:
+
+```javascript
+Alice.updateContent({
+    snapshots: {
+        title: "Data",
+        intro: "Daily snapshots of our route servers."
+    }
+});
+```

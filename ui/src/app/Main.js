@@ -34,6 +34,8 @@ import RoutesPage
   from 'app/pages/RoutesPage';
 import SearchGlobalPage 
   from 'app/pages/SearchGlobalPage';
+import SnapshotsPage
+  from 'app/pages/SnapshotsPage';
 import NotFoundPage
   from 'app/pages/NotFoundPage';
 
@@ -67,6 +69,9 @@ const Routing = () => (
   
     {/* Search */}
     <Route path="search" element={<SearchGlobalPage />} />
+
+    {/* Snapshots */}
+    <Route path="data" element={<SnapshotsPage />} />
 
     {/* Fallback */}
     <Route path="*" element={<NotFoundPage />} />

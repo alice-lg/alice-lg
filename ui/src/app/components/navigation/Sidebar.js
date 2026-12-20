@@ -7,10 +7,29 @@ import { FontAwesomeIcon }
 import { faCloud }
   from '@fortawesome/free-solid-svg-icons';
 
+import { useConfig }
+  from 'app/context/config';
+
 import Content
   from 'app/components/content/Content';
 import RouteServers
   from 'app/components/navigation/RouteServers';
+
+
+/**
+ * Link to the snapshots, if these are published
+ */
+const SnapshotsLink = () => {
+  const { snapshots } = useConfig();
+  if (!snapshots?.enabled) {
+    return null;
+  }
+  return (
+    <div className="snapshots-link">
+      <Link to="/data"><Content id="snapshots.title">Data</Content></Link>
+    </div>
+  );
+}
 
 
 const Sidebar = () => {
@@ -42,6 +61,7 @@ const Sidebar = () => {
         </div>
       </div>
       <RouteServers />
+      <SnapshotsLink />
     </aside>
   );  
 }

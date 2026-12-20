@@ -25,6 +25,10 @@ const initialState = {
   lookup_columns: {},
   lookup_columns_order: [],
   prefix_lookup_enabled: false,
+  snapshots: {
+    enabled: false,
+    url_base: "/data/",
+  },
   content: {},
   noexport_load_on_demand: true, // we have to assume this
                                  // otherwise fetch will start.
