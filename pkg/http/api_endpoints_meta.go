@@ -17,7 +17,13 @@ func (s *Server) apiStatusShow(
 	_params httprouter.Params,
 ) (response, error) {
 	status, err := CollectAppStatus(ctx, s.pool, s.routesStore, s.neighborsStore)
-	return status, err
+	if err != nil {
+		return nil, err
+	}
+	if s.snapshots != nil {
+		status.Snapshots = s.snapshots.Status()
+	}
+	return status, nil
 }
 
 // Handle Config Endpoint
@@ -45,6 +51,10 @@ func (s *Server) apiConfigShow(
 		LookupColumns:         s.cfg.UI.LookupColumns,
 		LookupColumnsOrder:    s.cfg.UI.LookupColumnsOrder,
 		PrefixLookupEnabled:   s.cfg.Server.EnablePrefixLookup,
+		Snapshots: api.Snapshots{
+			Enabled: s.snapshots != nil,
+			URLBase: s.cfg.Snapshots.URLBase,
+		},
 	}
 	return result, nil
 }

@@ -49,6 +49,14 @@ type ConfigResponse struct {
 	LookupColumnsOrder []string          `json:"lookup_columns_order"`
 
 	PrefixLookupEnabled bool `json:"prefix_lookup_enabled"`
+
+	Snapshots Snapshots `json:"snapshots"`
+}
+
+// Snapshots is the public location of the routes snapshots
+type Snapshots struct {
+	Enabled bool   `json:"enabled"`
+	URLBase string `json:"url_base"`
 }
 
 // Noexport options

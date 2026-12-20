@@ -13,6 +13,7 @@ import (
 
 	"github.com/alice-lg/alice-lg/pkg/config"
 	"github.com/alice-lg/alice-lg/pkg/http"
+	"github.com/alice-lg/alice-lg/pkg/snapshots"
 	"github.com/alice-lg/alice-lg/pkg/store"
 	"github.com/alice-lg/alice-lg/pkg/store/backends/memory"
 	"github.com/alice-lg/alice-lg/pkg/store/backends/postgres"
@@ -123,6 +124,16 @@ func main() {
 	neighborsStore := store.NewNeighborsStore(cfg, neighborsBackend)
 	routesStore := store.NewRoutesStore(neighborsStore, cfg, routesBackend)
 
+	// Publish snapshots of the routes
+	var snapshotsManager *snapshots.Manager
+	if cfg.Snapshots.Enabled {
+		snapshotsManager, err = snapshots.NewManager(cfg)
+		if err != nil {
+			log.Fatal("could not initialize snapshots: ", err)
+		}
+		routesStore.OnRoutesDump(snapshotsManager.HandleRoutesDump)
+	}
+
 	// Say hi
 	printBanner(cfg, neighborsStore, routesStore)
 	log.Println("Using configuration:", cfg.File)
@@ -143,6 +154,7 @@ func main() {
 
 	// Start HTTP API
 	server := http.NewServer(cfg, pool, routesStore, neighborsStore)
+	server.UseSnapshots(snapshotsManager)
 	go server.Start(ctx)
 
 	<-ctx.Done()

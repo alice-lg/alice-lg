@@ -197,6 +197,11 @@ type SourceConfig struct {
 	// neighbors that should not be exposed by this source.
 	HiddenNeighbors *api.NeighborFilter
 
+	// Snapshot includes the source in the published snapshots.
+	// The optional BGP ID is used as the MRT collector ID.
+	Snapshot      bool
+	SnapshotBGPID string
+
 	// Source configurations
 	Type        string
 	Backend     string
@@ -213,6 +218,7 @@ type Config struct {
 	Server       ServerConfig
 	Postgres     *PostgresConfig
 	Housekeeping HousekeepingConfig
+	Snapshots    SnapshotsConfig
 	UI           UIConfig
 	Sources      []*SourceConfig
 	File         string
@@ -759,6 +765,8 @@ func getSources(config *ini.File) ([]*SourceConfig, error) {
 			Group:           sourceGroup,
 			Blackholes:      sourceBlackholes,
 			HiddenNeighbors: hiddenNeighbors,
+			Snapshot:        section.Key("snapshot").MustBool(false),
+			SnapshotBGPID:   section.Key("snapshot_bgp_id").MustString(""),
 			Backend:         backendType,
 			Type:            sourceType,
 		}
@@ -986,6 +994,12 @@ func LoadConfig(file string) (*Config, error) {
 		return nil, err
 	}
 
+	// Snapshots of the sources
+	snapshots, err := getSnapshotsConfig(parsedConfig, server, sources)
+	if err != nil {
+		return nil, err
+	}
+
 	// Get UI configurations
 	ui, err := getUIConfig(parsedConfig)
 	if err != nil {
@@ -1003,6 +1017,7 @@ func LoadConfig(file string) (*Config, error) {
 		Server:       server,
 		Postgres:     psql,
 		Housekeeping: housekeeping,
+		Snapshots:    snapshots,
 		UI:           ui,
 		Sources:      sources,
 		File:         file,
