@@ -200,6 +200,7 @@ func (gobgp *GoBGP) Neighbors(
 
 		neigh.ID = PeerHash(_resp.Peer)
 		neigh.RouteServerID = gobgp.config.ID
+		neigh.RouterID = _resp.Peer.State.RouterId
 
 		if gobgp.config.HiddenNeighbors.Match(&neigh) {
 			continue

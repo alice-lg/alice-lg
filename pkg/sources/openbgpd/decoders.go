@@ -48,6 +48,7 @@ func decodeNeighbor(n any) (*api.Neighbor, error) {
 		ASN:            decoders.IntFromString(decoders.MapGetString(nb, "remote_as", ""), -1),
 		State:          decodeState(decoders.MapGetString(nb, "state", "unknown")),
 		Description:    describeNeighbor(nb),
+		RouterID:       decoders.String(decoders.MapGet(nb, "bgpid", nil), ""),
 		RoutesReceived: int(decoders.MapGet(prefixes, "received", -1).(float64)),
 		// TODO: RoutesFiltered
 		RoutesExported: int(decoders.MapGet(prefixes, "sent", -1).(float64)),
@@ -200,7 +201,9 @@ func decodeRoute(details map[string]any) (*api.Route, error) {
 		ExtCommunities:   pools.ExtCommunitiesSets.Acquire(extendedCommunities),
 		LargeCommunities: pools.LargeCommunitiesSets.Acquire(largeCommunities),
 		LocalPref:        localPref,
+		Med:              decoders.Int(decoders.MapGet(details, "metric", nil), 0),
 	}
+	decodeAttributes(bgpInfo, decoders.MapGet(details, "attributes", nil))
 
 	detailsJSON, err := json.Marshal(details)
 	if err != nil {
@@ -242,14 +245,63 @@ func decodeASPath(path string) []int {
 	return decoders.IntListFromStrings(tokens)
 }
 
+// decodeAttributes adds the path attributes to the BGP info, that
+// are only present in the list of additional attributes.
+func decodeAttributes(bgp *api.BGPInfo, attributes any) {
+	attrs, ok := attributes.([]any)
+	if !ok {
+		return
+	}
+	for _, attr := range attrs {
+		switch decoders.String(decoders.MapGet(attr, "type", nil), "") {
+		case "Aggregator":
+			asn := decoders.Int(decoders.MapGet(attr, "AS", nil), -1)
+			addr := decoders.String(decoders.MapGet(attr, "router_id", nil), "")
+			if asn < 0 || addr == "" {
+				continue // The attribute was malformed
+			}
+			bgp.Aggregator = &api.Aggregator{ASN: asn, Address: addr}
+		case "Atomic Aggregate":
+			bgp.AtomicAggregate = true
+		case "OTC":
+			otc := decoders.Int(decoders.MapGet(attr, "as", nil), -1)
+			if otc < 0 {
+				continue
+			}
+			bgp.OTC = &otc
+		}
+	}
+}
+
+// namedCommunities are the well-known communities, which bgpctl
+// shows by name.
+var namedCommunities = map[string]api.Community{
+	"GRACEFUL_SHUTDOWN":   {65535, 0},
+	"DOWNGRADE":           {65535, 10},
+	"BLACKHOLE":           {65535, 666},
+	"NO_EXPORT":           {65535, 65281},
+	"NO_ADVERTISE":        {65535, 65282},
+	"NO_EXPORT_SUBCONFED": {65535, 65283},
+	"NO_PEER":             {65535, 65284},
+}
+
 // decodeCommunities decodes communities into a list of
 // list of ints.
 func decodeCommunities(c any) api.Communities {
 	details := decoders.StringList(c)
 	comms := make(api.Communities, 0, len(details))
 	for _, com := range details {
+		if named, ok := namedCommunities[com]; ok {
+			comms = append(comms, named)
+			continue
+		}
 		tokens := strings.Split(com, ":")
-		comms = append(comms, decoders.IntListFromStrings(tokens))
+		values := decoders.IntListFromStrings(tokens)
+		if len(values) != len(tokens) {
+			log.Println("can not decode community:", com)
+			continue
+		}
+		comms = append(comms, values)
 	}
 	return comms
 }

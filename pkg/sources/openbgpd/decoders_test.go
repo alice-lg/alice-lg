@@ -30,6 +30,9 @@ func TestDecodeNeighbors(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log(n[0])
+	if n[0].RouterID != "206.100.25.7" {
+		t.Error("unexpected router ID:", n[0].RouterID)
+	}
 }
 
 func TestDecodeNeighborsStatus(t *testing.T) {
@@ -140,5 +143,57 @@ func TestDecodeMalformedExtendedCommunities(t *testing.T) {
 	t.Log(comms)
 	if len(comms) > 0 {
 		t.Error("expected empty communities")
+	}
+}
+
+func TestDecodeCommunities(t *testing.T) {
+	comms := decodeCommunities([]any{
+		"BLACKHOLE", "65001:1", "NO_EXPORT", "SOMETHING_NEW", "65001:x"})
+
+	expected := api.Communities{{65535, 666}, {65001, 1}, {65535, 65281}}
+	if len(comms) != len(expected) {
+		t.Fatal("unexpected communities:", comms)
+	}
+	for i, c := range expected {
+		if comms[i].String() != c.String() {
+			t.Error("expected", c, "got:", comms[i])
+		}
+	}
+}
+
+func TestDecodeRouteAttributes(t *testing.T) {
+	details := map[string]any{}
+	if err := json.Unmarshal([]byte(`{
+		"prefix": "203.0.113.0/24",
+		"aspath": "65001 65002",
+		"metric": 50,
+		"localpref": 100,
+		"origin": "IGP",
+		"attributes": [
+			{"type": "Atomic Aggregate", "length": 0},
+			{"type": "Aggregator", "length": 8, "AS": 65002, "router_id": "192.0.2.1"},
+			{"type": "OTC", "length": 4, "as": 65001},
+			{"type": "Aggregator", "error": "bad length"}
+		]
+	}`), &details); err != nil {
+		t.Fatal(err)
+	}
+
+	route, err := decodeRoute(details)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if route.BGP.Med != 50 {
+		t.Error("unexpected MED:", route.BGP.Med)
+	}
+	if agg := route.BGP.Aggregator; agg == nil ||
+		agg.ASN != 65002 || agg.Address != "192.0.2.1" {
+		t.Error("unexpected aggregator:", agg)
+	}
+	if !route.BGP.AtomicAggregate {
+		t.Error("atomic aggregate should be set")
+	}
+	if route.BGP.OTC == nil || *route.BGP.OTC != 65001 {
+		t.Error("unexpected OTC:", route.BGP.OTC)
 	}
 }
