@@ -174,7 +174,7 @@ func (src *StateServerSource) Neighbors(
 		return nil, err
 	}
 
-	nb, err := decodeNeighbors(body)
+	nb, err := decodeNeighbors(body, src.cfg.HiddenNeighbors)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +227,7 @@ func (src *StateServerSource) NeighborsSummary(
 		return nil, err
 	}
 
-	nb, err := decodeNeighbors(body)
+	nb, err := decodeNeighbors(body, src.cfg.HiddenNeighbors)
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +267,7 @@ func (src *StateServerSource) NeighborsStatus(
 		return nil, err
 	}
 
-	nb, err := decodeNeighborsStatus(body)
+	nb, err := decodeNeighborsStatus(body, src.cfg.HiddenNeighbors)
 	if err != nil {
 		return nil, err
 	}

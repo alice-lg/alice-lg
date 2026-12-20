@@ -5,6 +5,8 @@ import (
 
 	"testing"
 	"time"
+
+	"github.com/alice-lg/alice-lg/pkg/api"
 )
 
 const APIResponseNeighbors = `
@@ -90,6 +92,26 @@ func Test_NeighborsParsing(t *testing.T) {
 
 	if neighbor.Description == "" {
 		t.Error("Expected description to be set")
+	}
+}
+
+func Test_NeighborsParsingHidden(t *testing.T) {
+	bird, _ := parseTestResponse(APIResponseNeighbors)
+
+	// Match by address and by protocol name
+	for _, pattern := range []string{"194.9.117.1", "^ID103_"} {
+		hidden, err := api.NeighborFilterFromPatterns([]string{pattern})
+		if err != nil {
+			t.Fatal(err)
+		}
+		config := Config{Timezone: "UTC", HiddenNeighbors: hidden}
+		neighbors, err := parseNeighbors(bird, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(neighbors) != 1 || neighbors[0].Address != "194.9.117.4" {
+			t.Errorf("Unexpected neighbors with %q hidden: %v", pattern, neighbors)
+		}
 	}
 }
 

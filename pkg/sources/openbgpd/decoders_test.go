@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/alice-lg/alice-lg/pkg/api"
 )
 
 func readTestData(filename string) map[string]any {
@@ -23,7 +25,7 @@ func TestDecodeAPIStatus(t *testing.T) {
 
 func TestDecodeNeighbors(t *testing.T) {
 	res := readTestData("show.neighbor.json")
-	n, err := decodeNeighbors(res)
+	n, err := decodeNeighbors(res, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +34,7 @@ func TestDecodeNeighbors(t *testing.T) {
 
 func TestDecodeNeighborsStatus(t *testing.T) {
 	res := readTestData("show.summary.json")
-	n, err := decodeNeighborsStatus(res)
+	n, err := decodeNeighborsStatus(res, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,6 +42,31 @@ func TestDecodeNeighborsStatus(t *testing.T) {
 		t.Error("unexpected length:", len(n))
 	}
 	t.Log(*n[0])
+}
+
+func TestDecodeNeighborsHidden(t *testing.T) {
+	hidden, err := api.NeighborFilterFromPatterns([]string{"200.100.0.0/16"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	neighbors, err := decodeNeighbors(readTestData("show.neighbor.json"), hidden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(neighbors) != 1 || neighbors[0].Address != "2000:1:2::3" {
+		t.Error("unexpected neighbors:", neighbors)
+	}
+
+	// The status must be matched by the neighbor's address,
+	// not by the router ID.
+	status, err := decodeNeighborsStatus(readTestData("show.summary.json"), hidden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(status) != 1 || status[0].Address != "fd23:42:1::23:1" {
+		t.Error("unexpected status:", status)
+	}
 }
 
 func TestDecodeRoutes(t *testing.T) {

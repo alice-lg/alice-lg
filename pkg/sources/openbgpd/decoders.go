@@ -71,8 +71,11 @@ func describeNeighbor(nb any) string {
 }
 
 // decodeNeighbors retrieves neighbors data from
-// the bgpctl response.
-func decodeNeighbors(res map[string]any) (api.Neighbors, error) {
+// the bgpctl response. Hidden neighbors are skipped.
+func decodeNeighbors(
+	res map[string]any,
+	hidden *api.NeighborFilter,
+) (api.Neighbors, error) {
 	nbs := decoders.MapGet(res, "neighbors", nil)
 	if nbs == nil {
 		return nil, fmt.Errorf("missing neighbors in response body")
@@ -87,14 +90,20 @@ func decodeNeighbors(res map[string]any) (api.Neighbors, error) {
 		if err != nil {
 			return nil, err
 		}
+		if hidden.Match(n) {
+			continue
+		}
 		all = append(all, n)
 	}
 	return all, nil
 }
 
 // decodeNeighborsStatus retrieves a neighbors summary
-// and decodes the status.
-func decodeNeighborsStatus(res map[string]any) (api.NeighborsStatus, error) {
+// and decodes the status. Hidden neighbors are skipped.
+func decodeNeighborsStatus(
+	res map[string]any,
+	hidden *api.NeighborFilter,
+) (api.NeighborsStatus, error) {
 	nbs := decoders.MapGet(res, "neighbors", nil)
 	if nbs == nil {
 		return nil, fmt.Errorf("missing neighbors in response body")
@@ -107,6 +116,9 @@ func decodeNeighborsStatus(res map[string]any) (api.NeighborsStatus, error) {
 	all := make(api.NeighborsStatus, 0, len(neighbors))
 	for _, nb := range neighbors {
 		status := decodeNeighborStatus(nb)
+		if hidden.Match(status) {
+			continue
+		}
 		all = append(all, status)
 	}
 
@@ -120,9 +132,10 @@ func decodeNeighborStatus(nb any) *api.NeighborStatus {
 	state := decodeState(decoders.MapGetString(nb, "state", "Down"))
 	uptime := decoders.DurationTimeframe(decoders.MapGet(nb, "last_updown", ""), 0)
 	return &api.NeighborStatus{
-		ID:    id,
-		State: state,
-		Since: uptime,
+		ID:      id,
+		Address: decoders.MapGetString(nb, "remote_addr", ""),
+		State:   state,
+		Since:   uptime,
 	}
 }
 
