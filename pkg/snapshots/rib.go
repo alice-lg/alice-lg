@@ -147,7 +147,7 @@ func compareRIBPaths(a, b ribPath) int {
 
 // counts of all paths and peers in the rib
 func (r *rib) counts() Counts {
-	_, peers := countPaths(r.accepted)
+	peers := countPaths(r.accepted).Peers
 	return Counts{
 		Accepted: len(r.accepted),
 		Filtered: len(r.filtered),
@@ -174,9 +174,9 @@ func (r *rib) neighbors() []*Neighbor {
 	return neighbors
 }
 
-// countPaths counts distinct prefixes and peers of
-// ordered paths.
-func countPaths(paths []ribPath) (int, int) {
+// countPaths counts ordered paths, and their distinct
+// prefixes and peers.
+func countPaths(paths []ribPath) *PathCounts {
 	prefixes := 0
 	peers := map[int]struct{}{}
 	for i, p := range paths {
@@ -185,5 +185,9 @@ func countPaths(paths []ribPath) (int, int) {
 		}
 		peers[p.peer] = struct{}{}
 	}
-	return prefixes, len(peers)
+	return &PathCounts{
+		Paths:    len(paths),
+		Prefixes: prefixes,
+		Peers:    len(peers),
+	}
 }

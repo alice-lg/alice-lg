@@ -187,6 +187,54 @@ func attribute[T bgp.PathAttributeInterface](entry *mrt.RibEntry) T {
 	return none
 }
 
+// Routes with GRACEFUL_SHUTDOWN have a LOCAL_PREF of 0
+func TestSnapshotLocalPrefZero(t *testing.T) {
+	for backend, want := range map[string]bool{
+		config.SourceBackendBirdwatcher:    true,
+		config.SourceBackendOpenBGPDBgplgd: true,
+		config.SourceBackendGoBGP:          false,
+	} {
+		cfg := testConfig(t)
+		cfg.Sources[0].Backend = backend
+		m := testManager(t, cfg)
+		dump := testDump(testTime)
+		for _, r := range dump.Imported {
+			r.BGP.LocalPref = 0
+		}
+		m.HandleRoutesDump(context.Background(), dump)
+
+		file := fileByContent(t, m.Manifest().Sources[0].Latest, ContentAccepted)
+		_, ribs := readMRT(t, readFile(t, m, file.Path))
+		pref := attribute[*bgp.PathAttributeLocalPref](
+			ribs["203.0.113.0/24"].Entries[0])
+		if (pref != nil) != want || (pref != nil && pref.Value != 0) {
+			t.Error("unexpected LOCAL_PREF for", backend, ":", pref)
+		}
+	}
+}
+
+// Empty files have counts, files without routes do not
+func TestSnapshotEmptyFile(t *testing.T) {
+	m := testManager(t, testConfig(t))
+	dump := testDump(testTime)
+	dump.Filtered = nil
+	m.HandleRoutesDump(context.Background(), dump)
+	latest := m.Manifest().Sources[0].Latest
+
+	for content, want := range map[string]bool{
+		ContentFiltered:  true,
+		ContentNeighbors: false,
+	} {
+		data, err := json.Marshal(fileByContent(t, latest, content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), `"paths":0`) != want {
+			t.Error("unexpected counts:", string(data))
+		}
+	}
+}
+
 func TestSnapshotMRT(t *testing.T) {
 	m := testManager(t, testConfig(t))
 	m.HandleRoutesDump(context.Background(), testDump(testTime))

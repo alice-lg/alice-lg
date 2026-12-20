@@ -109,11 +109,17 @@ type File struct {
 	Bytes   int64  `json:"bytes"`
 	SHA256  string `json:"sha256"`
 
-	// Number of paths, distinct prefixes and peers with
-	// at least one path in this file.
-	Paths    int `json:"paths,omitempty"`
-	Prefixes int `json:"prefixes,omitempty"`
-	Peers    int `json:"peers,omitempty"`
+	// Only present for files with routes, but then also if
+	// there are none.
+	*PathCounts
+}
+
+// PathCounts are the number of paths, distinct prefixes and
+// peers with at least one path in a file.
+type PathCounts struct {
+	Paths    int `json:"paths"`
+	Prefixes int `json:"prefixes"`
+	Peers    int `json:"peers"`
 }
 
 // Neighbors are the sessions at the time of the snapshot
