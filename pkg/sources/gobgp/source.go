@@ -196,6 +196,7 @@ func (gobgp *GoBGP) Neighbors(
 
 		neigh.ID = PeerHash(_resp.Peer)
 		neigh.RouteServerID = gobgp.config.ID
+		neigh.RouterID = _resp.Peer.State.RouterId
 
 		response.Neighbors = append(response.Neighbors, &neigh)
 		for _, afiSafi := range _resp.Peer.AfiSafis {

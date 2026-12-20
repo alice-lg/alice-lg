@@ -30,6 +30,9 @@ func TestDecodeNeighbors(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log(n[0])
+	if n[0].RouterID != "206.100.25.7" {
+		t.Error("unexpected router ID:", n[0].RouterID)
+	}
 }
 
 func TestDecodeNeighborsStatus(t *testing.T) {

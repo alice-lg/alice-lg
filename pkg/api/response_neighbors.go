@@ -25,6 +25,7 @@ type Neighbor struct {
 	Uptime          time.Duration `json:"uptime"`
 	LastError       string        `json:"last_error"`
 	RouteServerID   string        `json:"routeserver_id"`
+	RouterID        string        `json:"router_id,omitempty"` // BGP ID, if known
 
 	// Per-channel route counts (dualchannel ipv4, ipv6)
 	RoutesChannels map[string]*RoutesChannel `json:"routes_channels"`

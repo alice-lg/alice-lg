@@ -230,6 +230,7 @@ func parseNeighbors(bird ClientResponse, config Config) (api.Neighbors, error) {
 			LastError: lastError,
 
 			RouteServerID: rsID,
+			RouterID:      decoders.String(protocol["neighbor_id"], ""),
 
 			Details: protocol,
 		}

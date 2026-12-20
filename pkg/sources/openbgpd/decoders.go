@@ -48,6 +48,7 @@ func decodeNeighbor(n any) (*api.Neighbor, error) {
 		ASN:            decoders.IntFromString(decoders.MapGetString(nb, "remote_as", ""), -1),
 		State:          decodeState(decoders.MapGetString(nb, "state", "unknown")),
 		Description:    describeNeighbor(nb),
+		RouterID:       decoders.String(decoders.MapGet(nb, "bgpid", nil), ""),
 		RoutesReceived: int(decoders.MapGet(prefixes, "received", -1).(float64)),
 		// TODO: RoutesFiltered
 		RoutesExported: int(decoders.MapGet(prefixes, "sent", -1).(float64)),
