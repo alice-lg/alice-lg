@@ -132,3 +132,40 @@ func TestDecodeCommunities(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeRouteAttributes(t *testing.T) {
+	details := map[string]any{}
+	if err := json.Unmarshal([]byte(`{
+		"prefix": "203.0.113.0/24",
+		"aspath": "65001 65002",
+		"metric": 50,
+		"localpref": 100,
+		"origin": "IGP",
+		"attributes": [
+			{"type": "Atomic Aggregate", "length": 0},
+			{"type": "Aggregator", "length": 8, "AS": 65002, "router_id": "192.0.2.1"},
+			{"type": "OTC", "length": 4, "as": 65001},
+			{"type": "Aggregator", "error": "bad length"}
+		]
+	}`), &details); err != nil {
+		t.Fatal(err)
+	}
+
+	route, err := decodeRoute(details)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if route.BGP.Med != 50 {
+		t.Error("unexpected MED:", route.BGP.Med)
+	}
+	if agg := route.BGP.Aggregator; agg == nil ||
+		agg.ASN != 65002 || agg.Address != "192.0.2.1" {
+		t.Error("unexpected aggregator:", agg)
+	}
+	if !route.BGP.AtomicAggregate {
+		t.Error("atomic aggregate should be set")
+	}
+	if route.BGP.OTC == nil || *route.BGP.OTC != 65001 {
+		t.Error("unexpected OTC:", route.BGP.OTC)
+	}
+}

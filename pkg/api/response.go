@@ -259,6 +259,19 @@ type BGPInfo struct {
 	LocalPref        int            `json:"local_pref"`
 	Med              int            `json:"med"`
 	OTC              *int           `json:"otc"`
+
+	// Aggregator is the router that formed an aggregate route.
+	Aggregator *Aggregator `json:"aggregator,omitempty"`
+	// AtomicAggregate is set if the aggregate lost path
+	// information.
+	AtomicAggregate bool `json:"atomic_aggregate,omitempty"`
+}
+
+// Aggregator identifies the router that formed an aggregate
+// route: AGGREGATOR in RFC 4271, section 5.1.7
+type Aggregator struct {
+	ASN     int    `json:"asn"`
+	Address string `json:"address"`
 }
 
 // HasCommunity checks for the presence of a BGP community.

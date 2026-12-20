@@ -187,7 +187,9 @@ func decodeRoute(details map[string]any) (*api.Route, error) {
 		ExtCommunities:   pools.ExtCommunitiesSets.Acquire(extendedCommunities),
 		LargeCommunities: pools.LargeCommunitiesSets.Acquire(largeCommunities),
 		LocalPref:        localPref,
+		Med:              decoders.Int(decoders.MapGet(details, "metric", nil), 0),
 	}
+	decodeAttributes(bgpInfo, decoders.MapGet(details, "attributes", nil))
 
 	detailsJSON, err := json.Marshal(details)
 	if err != nil {
@@ -227,6 +229,34 @@ func decodeState(s string) string {
 func decodeASPath(path string) []int {
 	tokens := strings.Split(path, " ")
 	return decoders.IntListFromStrings(tokens)
+}
+
+// decodeAttributes adds the path attributes to the BGP info, that
+// are only present in the list of additional attributes.
+func decodeAttributes(bgp *api.BGPInfo, attributes any) {
+	attrs, ok := attributes.([]any)
+	if !ok {
+		return
+	}
+	for _, attr := range attrs {
+		switch decoders.String(decoders.MapGet(attr, "type", nil), "") {
+		case "Aggregator":
+			asn := decoders.Int(decoders.MapGet(attr, "AS", nil), -1)
+			addr := decoders.String(decoders.MapGet(attr, "router_id", nil), "")
+			if asn < 0 || addr == "" {
+				continue // The attribute was malformed
+			}
+			bgp.Aggregator = &api.Aggregator{ASN: asn, Address: addr}
+		case "Atomic Aggregate":
+			bgp.AtomicAggregate = true
+		case "OTC":
+			otc := decoders.Int(decoders.MapGet(attr, "as", nil), -1)
+			if otc < 0 {
+				continue
+			}
+			bgp.OTC = &otc
+		}
+	}
 }
 
 // namedCommunities are the well-known communities, which bgpctl
