@@ -18,6 +18,7 @@ enable_prefix_lookup = true              ; required for the routes store
 enabled = true
 directory = /var/lib/alice/snapshots
 schedule = 00:00                         ; UTC, comma separated
+formats = mrt, parquet                   ; default: all
 license = CC-BY-4.0
 
 [source.rs1]
@@ -38,6 +39,7 @@ manifest.json                                     all sources with the latest sn
 <source>/index.json                               all snapshots, latest first
 <source>/<YYYY>.<MM>/rib.<YYYYMMDD>.<HHMM>.mrt.gz
 <source>/<YYYY>.<MM>/filtered.<YYYYMMDD>.<HHMM>.mrt.gz
+<source>/<YYYY>.<MM>/routes.<YYYYMMDD>.<HHMM>.parquet
 <source>/<YYYY>.<MM>/neighbors.<YYYYMMDD>.<HHMM>.json
 ```
 
@@ -47,6 +49,19 @@ available at `/api/v1/snapshots`.
 `rib` has all accepted routes and `filtered` the routes rejected by the
 route server. Both are MRT TABLE_DUMP_V2 files (RFC 6396). There is one entry per
 neighbor and prefix, and not only the best path.
+
+`routes` has the accepted and filtered routes in a single Parquet file with one row per
+path. In addition to the MRT files there are annotations from Alice: the state, the
+description of the neighbor, the RPKI state, the reasons for rejecting the
+route, and if available the JSON from the backend as `details`. Columns might be
+added, but are not renamed or removed. It can be queried without
+downloading everything, for example with DuckDB:
+
+```sql
+SELECT unnest(reject_reasons) AS reason, count(*)
+FROM 'https://lg.example.com/data/rs1/2026.12/routes.20261218.0000.parquet'
+GROUP BY reason;
+```
 
 ### Counts
 

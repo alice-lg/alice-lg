@@ -78,6 +78,7 @@ type SourceStatus struct {
 // The Manager makes and publishes snapshots
 type Manager struct {
 	cfg     config.SnapshotsConfig
+	ui      config.UIConfig // For annotating routes
 	sources []*config.SourceConfig
 
 	// Protects everything below, and writing the manifest.
@@ -91,6 +92,7 @@ type Manager struct {
 func NewManager(cfg *config.Config) (*Manager, error) {
 	m := &Manager{
 		cfg:     cfg.Snapshots,
+		ui:      cfg.UI,
 		indices: map[string]*Index{},
 		errs:    map[string]error{},
 	}
@@ -346,6 +348,21 @@ func (m *Manager) writeFiles(
 				}); err != nil {
 				return err
 			}
+		}
+	}
+
+	if slices.Contains(m.cfg.Formats, config.SnapshotFormatParquet) {
+		all := slices.Concat(rib.accepted, rib.filtered)
+		file := &File{Format: FormatParquet, Content: ContentAll}
+		file.Paths = len(all)
+		slices.SortFunc(all, compareRIBPaths)
+		file.Prefixes, file.Peers = countPaths(all)
+		if err := files.write(
+			fmt.Sprintf("routes.%s.parquet", stamp), file,
+			func(w io.Writer) error {
+				return writeParquet(w, at, rib, m.ui)
+			}); err != nil {
+			return err
 		}
 	}
 

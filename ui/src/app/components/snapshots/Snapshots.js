@@ -177,6 +177,7 @@ export const SnapshotsUsage = ({sources}) => {
   if (!mrt) {
     return null;
   }
+  const parquet = files.find((f) => f.format === "parquet");
   const url = snapshotUrl(snapshots.url_base, mrt.path);
   const name = mrt.path.split("/").pop();
 
@@ -200,6 +201,15 @@ stream.set_data_interface_option("singlefile", "rib-file", "${name}")
 for elem in stream:
     print(elem.peer_asn, elem.fields["prefix"], elem.fields["as-path"])`
       }</pre>
+      {parquet && <>
+        <h4>DuckDB</h4>
+        <pre>{
+`SELECT peer_asn, count(*) AS paths
+FROM '${snapshotUrl(snapshots.url_base, parquet.path)}'
+WHERE state = 'accepted'
+GROUP BY peer_asn ORDER BY paths DESC;`
+        }</pre>
+      </>}
       <p>
         All files are listed in the <a
           href={snapshotUrl(snapshots.url_base, "manifest.json")}>manifest</a>.

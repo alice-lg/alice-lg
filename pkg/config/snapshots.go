@@ -19,6 +19,10 @@ const (
 	// accepted and one for filtered routes.
 	SnapshotFormatMRT = "mrt"
 
+	// SnapshotFormatParquet is a Parquet file with all routes, and
+	// annotations like the RPKI state.
+	SnapshotFormatParquet = "parquet"
+
 	// DefaultSnapshotsMinSizeRatio is the size relative to the
 	// previous snapshot, below which a new one is refused.
 	DefaultSnapshotsMinSizeRatio = 0.5
@@ -26,6 +30,7 @@ const (
 
 var snapshotFormats = []string{
 	SnapshotFormatMRT,
+	SnapshotFormatParquet,
 }
 
 // The source ID is used as a directory name and is part of

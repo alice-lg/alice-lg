@@ -12,6 +12,7 @@ const ManifestVersion = 1
 // File formats
 const (
 	FormatMRT       = "mrt-table-dump-v2"
+	FormatParquet   = "parquet"
 	FormatNeighbors = "json"
 )
 
@@ -20,6 +21,7 @@ const (
 	ContentAccepted  = "accepted"
 	ContentFiltered  = "filtered"
 	ContentNeighbors = "neighbors"
+	ContentAll       = "all"
 )
 
 // Manifest describes the sources and the latest snapshots

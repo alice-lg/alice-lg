@@ -134,13 +134,15 @@ func (r *rib) selectPaths(
 	}
 
 	// IPv4 is sorted before IPv6
-	slices.SortStableFunc(paths, func(a, b ribPath) int {
-		return cmp.Or(
-			a.prefix.Addr().Compare(b.prefix.Addr()),
-			cmp.Compare(a.prefix.Bits(), b.prefix.Bits()),
-			cmp.Compare(a.peer, b.peer))
-	})
+	slices.SortStableFunc(paths, compareRIBPaths)
 	return paths
+}
+
+func compareRIBPaths(a, b ribPath) int {
+	return cmp.Or(
+		a.prefix.Addr().Compare(b.prefix.Addr()),
+		cmp.Compare(a.prefix.Bits(), b.prefix.Bits()),
+		cmp.Compare(a.peer, b.peer))
 }
 
 // counts of all paths and peers in the rib

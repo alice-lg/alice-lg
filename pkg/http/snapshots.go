@@ -74,6 +74,8 @@ func snapshotsFileHandler(base, directory string) http.Handler {
 			res.Header().Set("Cache-Control", "no-cache")
 		case ".gz":
 			res.Header().Set("Content-Type", "application/gzip")
+		case ".parquet":
+			res.Header().Set("Content-Type", "application/vnd.apache.parquet")
 		}
 		files.ServeHTTP(res, req)
 	})
