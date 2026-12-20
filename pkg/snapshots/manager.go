@@ -40,6 +40,9 @@ const (
 	tmpPrefix    = ".tmp-"
 )
 
+// For these backends a LOCAL_PREF of 0 might also be no LOCAL_PREF
+const omitsLocalPrefZero = "local_pref_zero"
+
 // The omissions are limitations of the API or decoder of the
 // backend. See the documentation in doc/snapshots.md
 var backendOmits = map[string][]string{
@@ -48,8 +51,8 @@ var backendOmits = map[string][]string{
 		"path_id", "unknown_attributes",
 	},
 	config.SourceBackendGoBGP: {
-		"as_set", "med_zero", "other_ext_communities", "otc",
-		"path_id", "unknown_attributes",
+		"as_set", omitsLocalPrefZero, "med_zero", "other_ext_communities",
+		"otc", "path_id", "unknown_attributes",
 	},
 	config.SourceBackendOpenBGPDBgplgd: {
 		"as_set", "med_zero", "other_ext_communities",
@@ -335,14 +338,18 @@ func (m *Manager) writeFiles(
 			{"rib", ContentAccepted, rib.accepted},
 			{"filtered", ContentFiltered, rib.filtered},
 		} {
-			file := &File{Format: FormatMRT, Content: f.content}
-			file.Paths = len(f.paths)
-			file.Prefixes, file.Peers = countPaths(f.paths)
+			file := &File{
+				Format:     FormatMRT,
+				Content:    f.content,
+				PathCounts: countPaths(f.paths),
+			}
 			if err := files.writeGzip(
 				fmt.Sprintf("%s.%s.mrt.gz", f.name, stamp), file,
 				func(w io.Writer) error {
 					return writeMRT(
-						w, at, src.SnapshotBGPID, src.ID, rib.peers, f.paths)
+						w, at, src.SnapshotBGPID, src.ID, rib.peers, f.paths,
+						!slices.Contains(
+							backendOmits[src.Backend], omitsLocalPrefZero))
 				}); err != nil {
 				return err
 			}

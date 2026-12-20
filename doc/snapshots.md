@@ -62,6 +62,7 @@ has everything which might have been present on the route server, but is not inc
 |---|---|
 | `as_set` | AS_SETs in the AS path are missing or flattened |
 | `atomic_aggregate` | ATOMIC_AGGREGATE |
+| `local_pref_zero` | A LOCAL_PREF of 0 can not be told from no LOCAL_PREF, and is left out |
 | `med_zero` | A MED of 0 can not be told from no MED, and is left out |
 | `other_ext_communities` | Extended communities, except AS specific route targets and origins |
 | `otc` | Only to Customer (RFC 9234) |
