@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/alice-lg/alice-lg/pkg/api"
 )
 
 func readTestData(filename string) map[string]any {
@@ -113,5 +115,20 @@ func TestDecodeMalformedExtendedCommunities(t *testing.T) {
 	t.Log(comms)
 	if len(comms) > 0 {
 		t.Error("expected empty communities")
+	}
+}
+
+func TestDecodeCommunities(t *testing.T) {
+	comms := decodeCommunities([]any{
+		"BLACKHOLE", "65001:1", "NO_EXPORT", "SOMETHING_NEW", "65001:x"})
+
+	expected := api.Communities{{65535, 666}, {65001, 1}, {65535, 65281}}
+	if len(comms) != len(expected) {
+		t.Fatal("unexpected communities:", comms)
+	}
+	for i, c := range expected {
+		if comms[i].String() != c.String() {
+			t.Error("expected", c, "got:", comms[i])
+		}
 	}
 }

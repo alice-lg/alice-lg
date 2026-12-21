@@ -229,14 +229,35 @@ func decodeASPath(path string) []int {
 	return decoders.IntListFromStrings(tokens)
 }
 
+// namedCommunities are the well-known communities, which bgpctl
+// shows by name.
+var namedCommunities = map[string]api.Community{
+	"GRACEFUL_SHUTDOWN":   {65535, 0},
+	"DOWNGRADE":           {65535, 10},
+	"BLACKHOLE":           {65535, 666},
+	"NO_EXPORT":           {65535, 65281},
+	"NO_ADVERTISE":        {65535, 65282},
+	"NO_EXPORT_SUBCONFED": {65535, 65283},
+	"NO_PEER":             {65535, 65284},
+}
+
 // decodeCommunities decodes communities into a list of
 // list of ints.
 func decodeCommunities(c any) api.Communities {
 	details := decoders.StringList(c)
 	comms := make(api.Communities, 0, len(details))
 	for _, com := range details {
+		if named, ok := namedCommunities[com]; ok {
+			comms = append(comms, named)
+			continue
+		}
 		tokens := strings.Split(com, ":")
-		comms = append(comms, decoders.IntListFromStrings(tokens))
+		values := decoders.IntListFromStrings(tokens)
+		if len(values) != len(tokens) {
+			log.Println("can not decode community:", com)
+			continue
+		}
+		comms = append(comms, values)
 	}
 	return comms
 }
