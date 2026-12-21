@@ -61,10 +61,10 @@ func MakeWellKnownBGPCommunities() BGPCommunityMap {
 
 			"666": "blackhole",
 
-			"1048321": "no export",
-			"1048322": "no advertise",
-			"1048323": "no export subconfed",
-			"1048324": "nopeer",
+			"65281": "no export",
+			"65282": "no advertise",
+			"65283": "no export subconfed",
+			"65284": "nopeer",
 		},
 	}
 

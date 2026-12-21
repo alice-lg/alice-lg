@@ -147,3 +147,20 @@ func Test_ParseServerTime(t *testing.T) {
 		t.Error("Expected", expected, ", got:", res)
 	}
 }
+
+func TestParseRouteBgpInfoAggregator(t *testing.T) {
+	bgp := parseRouteBgpInfo(map[string]any{
+		"aggregator": "192.0.2.1 AS65002",
+	})
+	if agg := bgp.Aggregator; agg == nil ||
+		agg.ASN != 65002 || agg.Address != "192.0.2.1" {
+		t.Error("unexpected aggregator:", agg)
+	}
+
+	for _, value := range []any{nil, "", "192.0.2.1", "192.0.2.1 ASx"} {
+		bgp := parseRouteBgpInfo(map[string]any{"aggregator": value})
+		if bgp.Aggregator != nil {
+			t.Error("expected no aggregator for", value)
+		}
+	}
+}
