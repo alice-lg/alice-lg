@@ -59,6 +59,9 @@ func (s *Server) apiRoutesListReceived(
 	if source == nil {
 		return nil, ErrSourceNotFound
 	}
+	if err := s.checkNeighborVisible(ctx, rsID, neighborID); err != nil {
+		return nil, err
+	}
 
 	result, err := source.RoutesReceived(ctx, neighborID)
 	if err != nil {
@@ -143,6 +146,9 @@ func (s *Server) apiRoutesListFiltered(
 	source := s.cfg.SourceInstanceByID(rsID)
 	if source == nil {
 		return nil, ErrSourceNotFound
+	}
+	if err := s.checkNeighborVisible(ctx, rsID, neighborID); err != nil {
+		return nil, err
 	}
 
 	result, err := source.RoutesFiltered(ctx, neighborID)
@@ -229,6 +235,9 @@ func (s *Server) apiRoutesListNotExported(
 	source := s.cfg.SourceInstanceByID(rsID)
 	if source == nil {
 		return nil, ErrSourceNotFound
+	}
+	if err := s.checkNeighborVisible(ctx, rsID, neighborID); err != nil {
+		return nil, err
 	}
 
 	result, err := source.RoutesNotExported(ctx, neighborID)

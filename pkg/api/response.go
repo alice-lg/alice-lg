@@ -49,6 +49,14 @@ type ConfigResponse struct {
 	LookupColumnsOrder []string          `json:"lookup_columns_order"`
 
 	PrefixLookupEnabled bool `json:"prefix_lookup_enabled"`
+
+	Snapshots Snapshots `json:"snapshots"`
+}
+
+// Snapshots is the public location of the routes snapshots
+type Snapshots struct {
+	Enabled bool   `json:"enabled"`
+	URLBase string `json:"url_base"`
 }
 
 // Noexport options
@@ -94,6 +102,10 @@ type SourceStatus struct {
 	LastRefresh     time.Time     `json:"last_refresh"`
 	State           string        `json:"state"`
 	Initialized     bool          `json:"initialized"`
+
+	// Set when the last refresh stored a routes dump
+	// that misses the routes of some neighbors.
+	Incomplete bool `json:"incomplete,omitempty"`
 }
 
 // StoreStatus is meta data for a store
@@ -259,6 +271,19 @@ type BGPInfo struct {
 	LocalPref        int            `json:"local_pref"`
 	Med              int            `json:"med"`
 	OTC              *int           `json:"otc"`
+
+	// Aggregator is the router that formed an aggregate route.
+	Aggregator *Aggregator `json:"aggregator,omitempty"`
+	// AtomicAggregate is set if the aggregate lost path
+	// information.
+	AtomicAggregate bool `json:"atomic_aggregate,omitempty"`
+}
+
+// Aggregator identifies the router that formed an aggregate
+// route: AGGREGATOR in RFC 4271, section 5.1.7
+type Aggregator struct {
+	ASN     int    `json:"asn"`
+	Address string `json:"address"`
 }
 
 // HasCommunity checks for the presence of a BGP community.

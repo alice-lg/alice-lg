@@ -30,6 +30,9 @@ import (
 //   Querying
 //     LookupPrefix   /api/v1/lookup/prefix?q=<prefix>
 //     LookupNeighbor /api/v1/lookup/neighbor?asn=1235
+//
+//   Snapshots
+//     Manifest     /api/v1/snapshots
 
 type response any
 

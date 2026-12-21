@@ -81,6 +81,9 @@ func (s *Server) webRegisterAssets(
 		"/routeservers/*path",
 		"/search/*path",
 	}
+	if s.snapshots != nil {
+		alicePaths = append(alicePaths, snapshotsPage)
+	}
 	for _, path := range alicePaths {
 		// respond with app html
 		router.GET(path,

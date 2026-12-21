@@ -10,6 +10,7 @@ import (
 
 	api "github.com/alice-lg/alice-lg/pkg/api"
 	"github.com/alice-lg/alice-lg/pkg/caches"
+	"github.com/alice-lg/alice-lg/pkg/sources"
 
 	"context"
 	"io"
@@ -117,6 +118,10 @@ func (gobgp *GoBGP) NeighborsStatus(
 
 		ns := api.NeighborStatus{}
 		ns.ID = PeerHash(_resp.Peer)
+		ns.Address = _resp.Peer.State.NeighborAddress
+		if gobgp.config.HiddenNeighbors.Match(&ns) {
+			continue
+		}
 
 		switch _resp.Peer.State.SessionState {
 		case gobgpapi.PeerState_ESTABLISHED:
@@ -196,7 +201,11 @@ func (gobgp *GoBGP) Neighbors(
 
 		neigh.ID = PeerHash(_resp.Peer)
 		neigh.RouteServerID = gobgp.config.ID
+		neigh.RouterID = _resp.Peer.State.RouterId
 
+		if gobgp.config.HiddenNeighbors.Match(&neigh) {
+			continue
+		}
 		response.Neighbors = append(response.Neighbors, &neigh)
 		for _, afiSafi := range _resp.Peer.AfiSafis {
 			neigh.RoutesReceived += int(afiSafi.State.Received)
@@ -336,11 +345,14 @@ func (gobgp *GoBGP) AllRoutes(
 	if err != nil {
 		return nil, err
 	}
+	errs := []error{}
 	for _, peer := range peers {
 		err = gobgp.GetRoutes(ctx, peer, gobgpapi.TableType_ADJ_IN, &routes)
 		if err != nil {
 			log.Print(err)
+			errs = append(errs, fmt.Errorf(
+				"routes of peer %s: %w", peer.State.NeighborAddress, err))
 		}
 	}
-	return &routes, nil
+	return &routes, sources.IncompleteRoutes(errs)
 }

@@ -3,7 +3,10 @@ package api
 import (
 	"fmt"
 	"log"
+	"net"
 	"net/url"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -18,9 +21,9 @@ const (
 	SearchKeyAddrFamily       = "addr_family"
 )
 
-// Filterable objects provide methods for matching
+// RouteFilterable objects provide methods for matching
 // by ID, ASN, Community, etc...
-type Filterable interface {
+type RouteFilterable interface {
 	MatchSourceID(sourceID string) bool
 	MatchASN(asn int) bool
 	MatchCommunity(community Community) bool
@@ -227,9 +230,9 @@ func (g *SearchFilterGroup) rebuildIndex() {
 }
 
 // A SearchFilterComparator compares route with a filter
-type SearchFilterComparator func(route Filterable, value any) bool
+type SearchFilterComparator func(route RouteFilterable, value any) bool
 
-func searchFilterMatchSource(route Filterable, value any) bool {
+func searchFilterMatchSource(route RouteFilterable, value any) bool {
 	sourceID, ok := value.(string)
 	if !ok {
 		return false
@@ -237,7 +240,7 @@ func searchFilterMatchSource(route Filterable, value any) bool {
 	return route.MatchSourceID(sourceID)
 }
 
-func searchFilterMatchASN(route Filterable, value any) bool {
+func searchFilterMatchASN(route RouteFilterable, value any) bool {
 	asn, ok := value.(int)
 	if !ok {
 		return false
@@ -246,7 +249,7 @@ func searchFilterMatchASN(route Filterable, value any) bool {
 	return route.MatchASN(asn)
 }
 
-func searchFilterMatchCommunity(route Filterable, value any) bool {
+func searchFilterMatchCommunity(route RouteFilterable, value any) bool {
 	community, ok := value.(Community)
 	if !ok {
 		return false
@@ -254,7 +257,7 @@ func searchFilterMatchCommunity(route Filterable, value any) bool {
 	return route.MatchCommunity(community)
 }
 
-func searchFilterMatchExtCommunity(route Filterable, value any) bool {
+func searchFilterMatchExtCommunity(route RouteFilterable, value any) bool {
 	community, ok := value.(ExtCommunity)
 	if !ok {
 		return false
@@ -262,7 +265,7 @@ func searchFilterMatchExtCommunity(route Filterable, value any) bool {
 	return route.MatchExtCommunity(community)
 }
 
-func searchFilterMatchLargeCommunity(route Filterable, value any) bool {
+func searchFilterMatchLargeCommunity(route RouteFilterable, value any) bool {
 	community, ok := value.(Community)
 	if !ok {
 		return false
@@ -270,7 +273,7 @@ func searchFilterMatchLargeCommunity(route Filterable, value any) bool {
 	return route.MatchLargeCommunity(community)
 }
 
-func searchFilterMatchAddrFamily(route Filterable, value any) bool {
+func searchFilterMatchAddrFamily(route RouteFilterable, value any) bool {
 	family, ok := value.(int)
 	if !ok {
 		return false
@@ -302,7 +305,7 @@ func selectCmpFuncByKey(key string) SearchFilterComparator {
 
 // MatchAny checks if a route matches any filter
 // in a filter group.
-func (g *SearchFilterGroup) MatchAny(route Filterable) bool {
+func (g *SearchFilterGroup) MatchAny(route RouteFilterable) bool {
 	// Check if we have any filter to match
 	if len(g.Filters) == 0 {
 		return true // no filter, everything matches
@@ -325,7 +328,7 @@ func (g *SearchFilterGroup) MatchAny(route Filterable) bool {
 
 // MatchAll checks if a route matches all predicates
 // in the filter group.
-func (g *SearchFilterGroup) MatchAll(route Filterable) bool {
+func (g *SearchFilterGroup) MatchAll(route RouteFilterable) bool {
 	// Check if we have any filter to match
 	if len(g.Filters) == 0 {
 		return true // no filter, everything matches. Like above.
@@ -646,7 +649,7 @@ func FiltersFromTokens(tokens []string) (*SearchFilters, error) {
 
 // MatchRoute checks if a route matches all filters.
 // Unless all filters are blank.
-func (s *SearchFilters) MatchRoute(r Filterable) bool {
+func (s *SearchFilters) MatchRoute(r RouteFilterable) bool {
 	sources := s.GetGroupByKey(SearchKeySources)
 	if !sources.MatchAny(r) {
 		return false
@@ -752,12 +755,54 @@ func (s *SearchFilters) HasGroup(key string) bool {
 	return len(group.Filters) > 0
 }
 
-// A NeighborFilter includes only a name and ASN.
-// We are using a slightly simpler solution for
-// neighbor queries.
+// NeighborFilterable objects provide methods for matching
+// neighbors by name, ASN, address, etc...
+type NeighborFilterable interface {
+	MatchName(name string) bool
+	MatchASN(asn int) bool
+	MatchAddress(ip net.IP) bool
+	MatchNetwork(network *net.IPNet) bool
+	MatchPattern(pattern *regexp.Regexp) bool
+}
+
+// A NeighborFilter matches neighbors by name, ASN, IP address,
+// network or regular expression. We are using a slightly simpler
+// solution for neighbor queries.
 type NeighborFilter struct {
 	name string
 	asn  int
+
+	addresses []net.IP
+	networks  []*net.IPNet
+	patterns  []*regexp.Regexp
+}
+
+// NeighborFilterFromPatterns constructs a NeighborFilter from
+// a list of CIDRs, IP addresses or regular expressions.
+// Everything not a valid CIDR or IP address is considered to
+// be a regular expression. Blank patterns are ignored.
+func NeighborFilterFromPatterns(patterns []string) (*NeighborFilter, error) {
+	filter := &NeighborFilter{}
+	for _, pattern := range patterns {
+		if pattern == "" {
+			continue // An empty expression would match everything
+		}
+		if _, network, err := net.ParseCIDR(pattern); err == nil {
+			filter.networks = append(filter.networks, network)
+			continue
+		}
+		if ip := net.ParseIP(pattern); ip != nil {
+			filter.addresses = append(filter.addresses, ip)
+			continue
+		}
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			return nil, fmt.Errorf(
+				"invalid neighbor pattern %q: %w", pattern, err)
+		}
+		filter.patterns = append(filter.patterns, re)
+	}
+	return filter, nil
 }
 
 // NeighborFilterFromQuery constructs a NeighborFilter
@@ -791,14 +836,30 @@ func NeighborFilterFromQueryString(q string) *NeighborFilter {
 	return NeighborFilterFromQuery(values)
 }
 
+// IsEmpty checks if the filter has no criteria
+// and will not match any neighbor.
+func (s *NeighborFilter) IsEmpty() bool {
+	return s == nil || (s.name == "" &&
+		s.asn <= 0 &&
+		len(s.addresses) == 0 &&
+		len(s.networks) == 0 &&
+		len(s.patterns) == 0)
+}
+
 // Match neighbor with filter: Check if the neighbor
-// in question has the required parameters.
-func (s *NeighborFilter) Match(neighbor *Neighbor) bool {
+// in question matches any of the filter's criteria.
+// A nil filter does not match any neighbor.
+func (s *NeighborFilter) Match(neighbor NeighborFilterable) bool {
+	if s == nil {
+		return false
+	}
 	if s.name != "" && neighbor.MatchName(s.name) {
 		return true
 	}
 	if s.asn > 0 && neighbor.MatchASN(s.asn) {
 		return true
 	}
-	return false
+	return slices.ContainsFunc(s.addresses, neighbor.MatchAddress) ||
+		slices.ContainsFunc(s.networks, neighbor.MatchNetwork) ||
+		slices.ContainsFunc(s.patterns, neighbor.MatchPattern)
 }

@@ -244,6 +244,11 @@ Alice.onLayoutReady(function(page) {
 
 For an example check out: https://github.com/alice-lg/alice-theme-example
 
+## Snapshots
+
+Alice can publish periodic snapshots of all routes as static MRT files, for
+everyone who would otherwise need to crawl the API. See [doc/snapshots.md](doc/snapshots.md).
+
 ## Metrics
 
 When `enable_prometheus` is set to `true` in the configuration, Alice will expose metrics on `/metrics` in Prometheus
