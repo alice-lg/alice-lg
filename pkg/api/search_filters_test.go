@@ -359,7 +359,7 @@ func TestSearchFilterExcludeRoute(t *testing.T) {
 }
 
 // Communities should match all aswell
-func testSearchFilterCommunities(route Filterable, t *testing.T) {
+func testSearchFilterCommunities(route RouteFilterable, t *testing.T) {
 	query := "communities=23:42,111:11"
 	values, err := url.ParseQuery(query)
 	if err != nil {
@@ -402,7 +402,7 @@ func TestSearchFilterLookupRouteCommunity(t *testing.T) {
 }
 
 // Check that ext. communities work
-func testSearchFilterExtCommunities(route Filterable, t *testing.T) {
+func testSearchFilterExtCommunities(route RouteFilterable, t *testing.T) {
 	query := "ext_communities=ro:23:123"
 	values, err := url.ParseQuery(query)
 	if err != nil {
@@ -450,7 +450,7 @@ func TestSearchFilterLookupRouteExtCommunities(t *testing.T) {
 }
 
 // Check that large communities work aswell
-func testSearchFilterLargeCommunities(route Filterable, t *testing.T) {
+func testSearchFilterLargeCommunities(route RouteFilterable, t *testing.T) {
 	query := "large_communities=1000:23:42"
 	values, err := url.ParseQuery(query)
 	if err != nil {
@@ -638,6 +638,81 @@ func TestNeighborFilterMatch(t *testing.T) {
 
 	if filter.Match(n1) == false || filter.Match(n2) == false {
 		t.Error("Expected filter to match both neighbors.")
+	}
+}
+
+func TestNeighborFilterFromPatternsInvalid(t *testing.T) {
+	if _, err := NeighborFilterFromPatterns([]string{"*invalid("}); err == nil {
+		t.Error("Expected an error for an invalid pattern")
+	}
+}
+
+func TestNeighborFilterFromPatternsMatch(t *testing.T) {
+	filter, err := NeighborFilterFromPatterns([]string{
+		"192.0.2.1",
+		"2001:db8::/32",
+		"^AS64496_.*",
+		`^198\.51\.100\.`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		id      string
+		address string
+		match   bool
+	}{
+		{"AS64497_1", "192.0.2.1", true},
+		{"AS64497_1", "192.0.2.10", false},
+		{"AS64497_1", "2001:db8:1234::5", true},
+		{"AS64497_1", "2001:DB8:0::5", true},
+		{"AS64497_1", "2001:dead::1", false},
+		{"AS64496_1", "203.0.113.1", true}, // by protocol name
+		{"AS64497_1", "198.51.100.7", true},
+		{"AS64496_1", "", true}, // address not known
+		{"AS64497_1", "", false},
+		{"192.0.2.1", "203.0.113.1", false}, // e.g. a router ID
+	}
+	for _, c := range cases {
+		n := &Neighbor{ID: c.id, Address: c.address}
+		if got := filter.Match(n); got != c.match {
+			t.Errorf("Match(%q, %q) = %v, want %v", c.id, c.address, got, c.match)
+		}
+		ns := &NeighborStatus{ID: c.id, Address: c.address}
+		if got := filter.Match(ns); got != c.match {
+			t.Errorf("Match(status %q, %q) = %v, want %v", c.id, c.address, got, c.match)
+		}
+	}
+}
+
+func TestNeighborFilterMatchNone(t *testing.T) {
+	n := &Neighbor{ID: "AS64496_1", Address: "192.0.2.1"}
+
+	var filter *NeighborFilter
+	if filter.Match(n) || !filter.IsEmpty() {
+		t.Error("A nil filter should be empty and not match")
+	}
+
+	// Blank patterns must not become a match all expression
+	for _, patterns := range [][]string{nil, {""}} {
+		filter, err := NeighborFilterFromPatterns(patterns)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if filter.Match(n) || !filter.IsEmpty() {
+			t.Errorf("Filter from %q should be empty and not match", patterns)
+		}
+	}
+
+	for _, pattern := range []string{"192.0.2.1", "192.0.2.0/24", "^AS"} {
+		filter, err := NeighborFilterFromPatterns([]string{pattern})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if filter.IsEmpty() {
+			t.Errorf("Filter from %q should not be empty", pattern)
+		}
 	}
 }
 

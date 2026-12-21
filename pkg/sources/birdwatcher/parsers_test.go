@@ -5,6 +5,8 @@ import (
 
 	"testing"
 	"time"
+
+	"github.com/alice-lg/alice-lg/pkg/api"
 )
 
 const APIResponseNeighbors = `
@@ -93,6 +95,26 @@ func Test_NeighborsParsing(t *testing.T) {
 	}
 }
 
+func Test_NeighborsParsingHidden(t *testing.T) {
+	bird, _ := parseTestResponse(APIResponseNeighbors)
+
+	// Match by address and by protocol name
+	for _, pattern := range []string{"194.9.117.1", "^ID103_"} {
+		hidden, err := api.NeighborFilterFromPatterns([]string{pattern})
+		if err != nil {
+			t.Fatal(err)
+		}
+		config := Config{Timezone: "UTC", HiddenNeighbors: hidden}
+		neighbors, err := parseNeighbors(bird, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(neighbors) != 1 || neighbors[0].Address != "194.9.117.4" {
+			t.Errorf("Unexpected neighbors with %q hidden: %v", pattern, neighbors)
+		}
+	}
+}
+
 func Test_RoutesParsing(t *testing.T) {
 	config := Config{Timezone: "UTC"} // Or ""
 	bird, _ := parseTestResponse(APIResponseRoutes)
@@ -145,5 +167,22 @@ func Test_ParseServerTime(t *testing.T) {
 	)
 	if res.Equal(expected) == false {
 		t.Error("Expected", expected, ", got:", res)
+	}
+}
+
+func TestParseRouteBgpInfoAggregator(t *testing.T) {
+	bgp := parseRouteBgpInfo(map[string]any{
+		"aggregator": "192.0.2.1 AS65002",
+	})
+	if agg := bgp.Aggregator; agg == nil ||
+		agg.ASN != 65002 || agg.Address != "192.0.2.1" {
+		t.Error("unexpected aggregator:", agg)
+	}
+
+	for _, value := range []any{nil, "", "192.0.2.1", "192.0.2.1 ASx"} {
+		bgp := parseRouteBgpInfo(map[string]any{"aggregator": value})
+		if bgp.Aggregator != nil {
+			t.Error("expected no aggregator for", value)
+		}
 	}
 }

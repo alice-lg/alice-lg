@@ -50,6 +50,7 @@ type Status struct {
 	LastRefresh         time.Time     `json:"last_refresh"`
 	LastRefreshDuration time.Duration `json:"-"`
 	LastError           any           `json:"-"`
+	Incomplete          bool          `json:"-"`
 	State               State         `json:"state"`
 	Initialized         bool          `json:"initialized"`
 	SourceID            string        `json:"source_id"`
@@ -305,16 +306,44 @@ func (s *SourcesStore) LockSource(sourceID string) error {
 func (s *SourcesStore) RefreshSuccess(sourceID string) error {
 	s.Lock()
 	defer s.Unlock()
-	status, err := s.getStatus(sourceID)
+	status, err := s.refreshStored(sourceID)
 	if err != nil {
 		return err
+	}
+	status.Incomplete = false
+	return nil
+}
+
+// RefreshIncomplete indicates a refresh that stored an
+// incomplete dump: the source counts as refreshed, and keeps
+// the error and the incomplete flag until a complete refresh.
+func (s *SourcesStore) RefreshIncomplete(
+	sourceID string,
+	incompleteErr error,
+) error {
+	s.Lock()
+	defer s.Unlock()
+	status, err := s.refreshStored(sourceID)
+	if err != nil {
+		return err
+	}
+	status.LastError = incompleteErr
+	status.Incomplete = true
+	return nil
+}
+
+// Marks a refresh that stored data. The caller holds the lock.
+func (s *SourcesStore) refreshStored(sourceID string) (*Status, error) {
+	status, err := s.getStatus(sourceID)
+	if err != nil {
+		return nil, err
 	}
 	status.State = StateReady
 	status.LastRefresh = time.Now().UTC()
 	status.LastRefreshDuration = time.Since(status.lastRefreshStart)
 	status.LastError = nil
 	status.Initialized = true // We now have data
-	return nil
+	return status, nil
 }
 
 // RefreshError indicates that the refresh has failed

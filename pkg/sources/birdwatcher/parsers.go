@@ -230,10 +230,14 @@ func parseNeighbors(bird ClientResponse, config Config) (api.Neighbors, error) {
 			LastError: lastError,
 
 			RouteServerID: rsID,
+			RouterID:      decoders.String(protocol["neighbor_id"], ""),
 
 			Details: protocol,
 		}
 
+		if config.HiddenNeighbors.Match(neighbor) {
+			continue
+		}
 		neighbors = append(neighbors, neighbor)
 	}
 
@@ -259,6 +263,9 @@ func parseNeighborsShort(bird ClientResponse, config Config) (api.NeighborsStatu
 			Since: uptime,
 		}
 
+		if config.HiddenNeighbors.Match(neighbor) {
+			continue
+		}
 		neighbors = append(neighbors, neighbor)
 	}
 
@@ -306,8 +313,24 @@ func parseRouteBgpInfo(data any) *api.BGPInfo {
 		Communities:      pools.CommunitiesSets.Acquire(communities),
 		ExtCommunities:   pools.ExtCommunitiesSets.Acquire(extCommunities),
 		LargeCommunities: pools.LargeCommunitiesSets.Acquire(largeCommunities),
+		Aggregator:       parseAggregator(bgpData["aggregator"]),
 	}
+	_, bgp.AtomicAggregate = bgpData["atomic_aggr"]
 	return bgp
+}
+
+// parseAggregator decodes the aggregator in the form bird
+// shows it, e.g. "192.0.2.1 AS65000"
+func parseAggregator(data any) *api.Aggregator {
+	addr, as, ok := strings.Cut(decoders.String(data, ""), " AS")
+	if !ok {
+		return nil
+	}
+	asn, err := strconv.Atoi(strings.TrimSpace(as))
+	if err != nil {
+		return nil
+	}
+	return &api.Aggregator{ASN: asn, Address: strings.TrimSpace(addr)}
 }
 
 // Extract bgp communities from response

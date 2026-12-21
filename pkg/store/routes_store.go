@@ -64,6 +64,30 @@ type RoutesStoreBackend interface {
 	) (api.LookupRoutes, error)
 }
 
+// RoutesDump is the result of fetching all routes from a source,
+// before the routes are imported into the store.
+type RoutesDump struct {
+	SourceID string
+
+	Imported api.Routes
+	Filtered api.Routes
+
+	// Neighbors of the source by ID. Hidden neighbors are not
+	// included, however there might be routes from them.
+	Neighbors map[string]*api.Neighbor
+
+	// Err is set if the dump is incomplete
+	Err error
+
+	FetchStarted  time.Time
+	FetchFinished time.Time
+}
+
+// A RoutesDumpHandler is invoked with every dump fetched from a
+// source and must neither modify nor keep it. The refresh of the
+// source continues when the handler is done.
+type RoutesDumpHandler func(context.Context, *RoutesDump)
+
 // The RoutesStore holds a mapping of routes,
 // status and cfgs and will be queried instead
 // of a backend by the API
@@ -72,6 +96,8 @@ type RoutesStore struct {
 	sources   *SourcesStore
 	neighbors *NeighborsStore
 	limit     uint
+
+	dumpHandler RoutesDumpHandler
 }
 
 // NewRoutesStore makes a new store instance
@@ -106,6 +132,12 @@ func NewRoutesStore(
 		limit:     cfg.Server.RoutesStoreQueryLimit,
 	}
 	return store
+}
+
+// OnRoutesDump registers a handler for routes dumps. This must
+// be called before the store is started.
+func (s *RoutesStore) OnRoutesDump(handler RoutesDumpHandler) {
+	s.dumpHandler = handler
 }
 
 // Start starts the routes store
@@ -189,7 +221,16 @@ func (s *RoutesStore) updateSource(
 	}
 
 	rs := src.GetInstance()
+	fetchStarted := time.Now().UTC()
 	res, err := rs.AllRoutes(ctx)
+	fetchFinished := time.Now().UTC()
+	// An incomplete dump is still stored; its error stays on the status.
+	var incompleteErr error
+	if res != nil && errors.Is(err, sources.ErrRoutesIncomplete) {
+		incompleteErr, err = err, nil
+		log.Println(
+			"[routes store] routes dump from", src.Name, "is incomplete:", incompleteErr)
+	}
 	if err != nil {
 		return err
 	}
@@ -204,6 +245,20 @@ func (s *RoutesStore) updateSource(
 	log.Println(
 		"[routes store] retrieved", len(res.Imported),
 		"accepted and", len(res.Filtered), "filtered routes from", src.Name)
+
+	// The lookup routes are sharing the route with the dump, but
+	// without details. So this needs to happen before.
+	if s.dumpHandler != nil {
+		s.dumpHandler(ctx, &RoutesDump{
+			SourceID:      src.ID,
+			Imported:      res.Imported,
+			Filtered:      res.Filtered,
+			Neighbors:     neighbors,
+			Err:           incompleteErr,
+			FetchStarted:  fetchStarted,
+			FetchFinished: fetchFinished,
+		})
+	}
 
 	// Prepare imported routes for lookup
 	srcRS := &api.LookupRouteServer{
@@ -220,6 +275,9 @@ func (s *RoutesStore) updateSource(
 	}
 	log.Println("[routes store] successfully imported", len(lookupRoutes), "routes into store from", src.Name)
 
+	if incompleteErr != nil {
+		return s.sources.RefreshIncomplete(src.ID, incompleteErr)
+	}
 	return s.sources.RefreshSuccess(src.ID)
 }
 
@@ -257,6 +315,7 @@ func (s *RoutesStore) Status(ctx context.Context) *api.StoreStatus {
 			LastRefresh:     s.LastRefresh,
 			State:           s.State.String(),
 			Initialized:     s.Initialized,
+			Incomplete:      s.Incomplete,
 		}
 	}
 
