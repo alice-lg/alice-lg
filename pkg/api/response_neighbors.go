@@ -4,6 +4,8 @@ package api
 
 import (
 	"encoding/json"
+	"net"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -25,6 +27,7 @@ type Neighbor struct {
 	Uptime          time.Duration `json:"uptime"`
 	LastError       string        `json:"last_error"`
 	RouteServerID   string        `json:"routeserver_id"`
+	RouterID        string        `json:"router_id,omitempty"` // BGP ID, if known
 
 	// Per-channel route counts (dualchannel ipv4, ipv6)
 	RoutesChannels map[string]*RoutesChannel `json:"routes_channels"`
@@ -55,7 +58,7 @@ func (neighbors Neighbors) Swap(i, j int) {
 	neighbors[i], neighbors[j] = neighbors[j], neighbors[i]
 }
 
-// MatchSourceID implements Filterable interface
+// MatchSourceID implements RouteFilterable interface
 func (n *Neighbor) MatchSourceID(id string) bool {
 	return n.RouteServerID == id
 }
@@ -89,6 +92,24 @@ func (n *Neighbor) MatchName(name string) bool {
 	return strings.Contains(neighName, name)
 }
 
+// MatchAddress compares the neighbor's IP address.
+func (n *Neighbor) MatchAddress(ip net.IP) bool {
+	return ip.Equal(net.ParseIP(n.Address))
+}
+
+// MatchNetwork checks if the neighbor's IP address is
+// part of the network.
+func (n *Neighbor) MatchNetwork(network *net.IPNet) bool {
+	return network.Contains(net.ParseIP(n.Address))
+}
+
+// MatchPattern matches a regular expression against the
+// neighbor's address and ID. Depending on the backend the
+// ID is e.g. the name of the BIRD protocol.
+func (n *Neighbor) MatchPattern(pattern *regexp.Regexp) bool {
+	return pattern.MatchString(n.Address) || pattern.MatchString(n.ID)
+}
+
 // RoutesChannel has the routes stats per channel,
 // if the backend supports it.
 type RoutesChannel struct {
@@ -118,11 +139,42 @@ func (res *NeighborsResponse) CacheTTL() time.Duration {
 type NeighborsLookupResults map[string]Neighbors
 
 // NeighborStatus contains only the neighbor state and
-// uptime.
+// uptime. The address is only present if it is provided by
+// the backend: Birdwatcher does not include it in the
+// short protocols response.
 type NeighborStatus struct {
-	ID    string        `json:"id"`
-	State string        `json:"state"`
-	Since time.Duration `json:"uptime"`
+	ID      string        `json:"id"`
+	Address string        `json:"address,omitempty"`
+	State   string        `json:"state"`
+	Since   time.Duration `json:"uptime"`
+}
+
+// MatchName is undefined for a neighbor status, as
+// there is no description.
+func (n *NeighborStatus) MatchName(string) bool {
+	return false
+}
+
+// MatchASN is undefined for a neighbor status.
+func (n *NeighborStatus) MatchASN(int) bool {
+	return false
+}
+
+// MatchAddress compares the neighbor's IP address, if known.
+func (n *NeighborStatus) MatchAddress(ip net.IP) bool {
+	return ip.Equal(net.ParseIP(n.Address))
+}
+
+// MatchNetwork checks if the neighbor's IP address is
+// part of the network, if the address is known.
+func (n *NeighborStatus) MatchNetwork(network *net.IPNet) bool {
+	return network.Contains(net.ParseIP(n.Address))
+}
+
+// MatchPattern matches a regular expression against the
+// neighbor's address and ID.
+func (n *NeighborStatus) MatchPattern(pattern *regexp.Regexp) bool {
+	return pattern.MatchString(n.Address) || pattern.MatchString(n.ID)
 }
 
 // NeighborsStatus is a list of statuses.

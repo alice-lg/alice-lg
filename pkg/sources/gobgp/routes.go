@@ -143,6 +143,13 @@ func (gobgp *GoBGP) parsePathIntoRoute(
 					route.BGP.AsPath = append(route.BGP.AsPath, int(as))
 				}
 			}
+		case *bgp.PathAttributeAggregator:
+			route.BGP.Aggregator = &api.Aggregator{
+				ASN:     int(attr.Value.AS),
+				Address: attr.Value.Address.String(),
+			}
+		case *bgp.PathAttributeAtomicAggregate:
+			route.BGP.AtomicAggregate = true
 		case *bgp.PathAttributeCommunities:
 			for _, community := range attr.Value {
 				apiComm := api.Community{

@@ -69,3 +69,48 @@ func (s *Server) apiNeighborsList(
 	sort.Sort(&neighborsResponse.Neighbors)
 	return neighborsResponse, nil
 }
+
+// checkNeighborVisible ensures that the routes of a hidden neighbor
+// can not be retrieved by guessing the neighbor's ID.
+//
+// The ID has to be present in the list of neighbors, from which
+// hidden neighbors are already excluded. A hidden neighbor is not
+// distinguishable from a neighbor that does not exist. Sources
+// without any hidden neighbors are not checked.
+func (s *Server) checkNeighborVisible(
+	ctx context.Context,
+	rsID string,
+	neighborID string,
+) error {
+	src := s.cfg.SourceByID(rsID)
+	if src == nil {
+		return ErrSourceNotFound
+	}
+	if src.HiddenNeighbors.IsEmpty() {
+		return nil
+	}
+
+	if s.neighborsStore.IsInitialized(rsID) {
+		neighbors, err := s.neighborsStore.GetNeighborsMapAt(ctx, rsID)
+		if err != nil {
+			return err
+		}
+		if _, ok := neighbors[neighborID]; !ok {
+			return ErrNeighborNotFound
+		}
+		return nil
+	}
+
+	// Fall back to RS query if the store is not ready yet.
+	res, err := src.GetInstance().NeighborsSummary(ctx)
+	if err != nil {
+		s.logSourceError("neighbors", rsID, err)
+		return err
+	}
+	for _, n := range res.Neighbors {
+		if n.ID == neighborID {
+			return nil
+		}
+	}
+	return ErrNeighborNotFound
+}

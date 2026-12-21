@@ -193,6 +193,15 @@ type SourceConfig struct {
 	// Blackhole IPs
 	Blackholes []string
 
+	// HiddenNeighbors holds the parsed exclusion rules for
+	// neighbors that should not be exposed by this source.
+	HiddenNeighbors *api.NeighborFilter
+
+	// Snapshot includes the source in the published snapshots.
+	// The optional BGP ID is used as the MRT collector ID.
+	Snapshot      bool
+	SnapshotBGPID string
+
 	// Source configurations
 	Type        string
 	Backend     string
@@ -209,6 +218,7 @@ type Config struct {
 	Server       ServerConfig
 	Postgres     *PostgresConfig
 	Housekeeping HousekeepingConfig
+	Snapshots    SnapshotsConfig
 	UI           UIConfig
 	Sources      []*SourceConfig
 	File         string
@@ -740,15 +750,25 @@ func getSources(config *ini.File) ([]*SourceConfig, error) {
 		sourceGroup := section.Key("group").MustString("")
 		sourceBlackholes := decoders.TrimmedCSVStringList(
 			section.Key("blackholes").MustString(""))
+		sourceHiddenNeighbors := decoders.TrimmedCSVStringList(
+			section.Key("hidden_neighbors").MustString(""))
+		hiddenNeighbors, err := api.NeighborFilterFromPatterns(sourceHiddenNeighbors)
+		if err != nil {
+			return nil, fmt.Errorf(
+				"in source %s: %w", sourceID, err)
+		}
 
 		srcCfg := &SourceConfig{
-			ID:         sourceID,
-			Order:      order,
-			Name:       sourceName,
-			Group:      sourceGroup,
-			Blackholes: sourceBlackholes,
-			Backend:    backendType,
-			Type:       sourceType,
+			ID:              sourceID,
+			Order:           order,
+			Name:            sourceName,
+			Group:           sourceGroup,
+			Blackholes:      sourceBlackholes,
+			HiddenNeighbors: hiddenNeighbors,
+			Snapshot:        section.Key("snapshot").MustBool(false),
+			SnapshotBGPID:   section.Key("snapshot_bgp_id").MustString(""),
+			Backend:         backendType,
+			Type:            sourceType,
 		}
 
 		// Register route server ID with pool
@@ -772,8 +792,9 @@ func getSources(config *ini.File) ([]*SourceConfig, error) {
 			}
 
 			c := birdwatcher.Config{
-				ID:   srcCfg.ID,
-				Name: srcCfg.Name,
+				ID:              srcCfg.ID,
+				Name:            srcCfg.Name,
+				HiddenNeighbors: srcCfg.HiddenNeighbors,
 
 				Timezone:        "UTC",
 				ServerTime:      "2006-01-02T15:04:05.999999999Z07:00",
@@ -805,8 +826,9 @@ func getSources(config *ini.File) ([]*SourceConfig, error) {
 
 		case SourceBackendGoBGP:
 			c := gobgp.Config{
-				ID:   srcCfg.ID,
-				Name: srcCfg.Name,
+				ID:              srcCfg.ID,
+				Name:            srcCfg.Name,
+				HiddenNeighbors: srcCfg.HiddenNeighbors,
 			}
 
 			if err := backendConfig.MapTo(&c); err != nil {
@@ -833,6 +855,7 @@ func getSources(config *ini.File) ([]*SourceConfig, error) {
 			c := openbgpd.Config{
 				ID:                srcCfg.ID,
 				Name:              srcCfg.Name,
+				HiddenNeighbors:   srcCfg.HiddenNeighbors,
 				CacheTTL:          cacheTTL,
 				RoutesCacheSize:   routesCacheSize,
 				RejectCommunities: rejectComms,
@@ -855,6 +878,7 @@ func getSources(config *ini.File) ([]*SourceConfig, error) {
 			c := openbgpd.Config{
 				ID:                srcCfg.ID,
 				Name:              srcCfg.Name,
+				HiddenNeighbors:   srcCfg.HiddenNeighbors,
 				CacheTTL:          cacheTTL,
 				RoutesCacheSize:   routesCacheSize,
 				RejectCommunities: rejectComms,
@@ -970,6 +994,12 @@ func LoadConfig(file string) (*Config, error) {
 		return nil, err
 	}
 
+	// Snapshots of the sources
+	snapshots, err := getSnapshotsConfig(parsedConfig, server, sources)
+	if err != nil {
+		return nil, err
+	}
+
 	// Get UI configurations
 	ui, err := getUIConfig(parsedConfig)
 	if err != nil {
@@ -987,6 +1017,7 @@ func LoadConfig(file string) (*Config, error) {
 		Server:       server,
 		Postgres:     psql,
 		Housekeeping: housekeeping,
+		Snapshots:    snapshots,
 		UI:           ui,
 		Sources:      sources,
 		File:         file,

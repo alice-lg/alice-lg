@@ -5,6 +5,7 @@ import (
 
 	"github.com/alice-lg/alice-lg/pkg/api"
 	"github.com/alice-lg/alice-lg/pkg/config"
+	"github.com/alice-lg/alice-lg/pkg/snapshots"
 	"github.com/alice-lg/alice-lg/pkg/store"
 	"github.com/alice-lg/alice-lg/pkg/store/backends/postgres"
 
@@ -17,6 +18,7 @@ type AppStatus struct {
 	Routes    *api.RoutesStoreStats    `json:"routes"`
 	Neighbors *api.NeighborsStoreStats `json:"neighbors"`
 	Postgres  *postgres.Status         `json:"postgres"`
+	Snapshots *snapshots.Status        `json:"snapshots,omitempty"`
 }
 
 // CollectAppStatus initializes the application

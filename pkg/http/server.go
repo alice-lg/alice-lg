@@ -12,6 +12,7 @@ import (
 	"github.com/julienschmidt/httprouter"
 
 	"github.com/alice-lg/alice-lg/pkg/config"
+	"github.com/alice-lg/alice-lg/pkg/snapshots"
 	"github.com/alice-lg/alice-lg/pkg/store"
 )
 
@@ -23,6 +24,7 @@ type Server struct {
 	routesStore    *store.RoutesStore
 	neighborsStore *store.NeighborsStore
 	pool           *pgxpool.Pool
+	snapshots      *snapshots.Manager
 }
 
 // NewServer creates a new server
@@ -40,6 +42,12 @@ func NewServer(
 	}
 }
 
+// UseSnapshots publishes the snapshots through the API and, if
+// they are not served from somewhere else, as static files.
+func (s *Server) UseSnapshots(manager *snapshots.Manager) {
+	s.snapshots = manager
+}
+
 // Start starts a HTTP server and begins to listen
 // on the configured port.
 func (s *Server) Start(ctx context.Context) {
@@ -55,6 +63,7 @@ func (s *Server) Start(ctx context.Context) {
 	if err := s.registerMetrics(ctx, router); err != nil {
 		log.Fatal(err)
 	}
+	s.snapshotsRegister(router)
 
 	httpTimeout := time.Duration(s.cfg.Server.HTTPTimeout) * time.Second
 	log.Println("Web server HTTP timeout set to:", httpTimeout)

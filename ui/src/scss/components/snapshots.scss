@@ -1,0 +1,47 @@
+
+/*
+ * SNAPSHOTS
+ */
+
+.snapshots-link {
+  padding: 8px 15px;
+  font-size: 13px;
+}
+
+.snapshots-page {
+  .card-header {
+    margin-top: 0px;
+    font-size: 16px;
+  }
+
+  .snapshots-source {
+    overflow-x: auto;
+  }
+
+  .num {
+    text-align: right;
+  }
+
+  .checksum {
+    display: inline-block;
+    max-width: 160px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: bottom;
+    user-select: all;
+  }
+
+  .snapshot-omits {
+    color: #888888;
+    font-size: 12px;
+  }
+
+  .snapshots-month ul {
+    list-style: none;
+    padding: 0px;
+
+    a {
+      margin-left: 15px;
+    }
+  }
+}
